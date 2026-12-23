@@ -1,18 +1,20 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { AudioPlaylistContext, AudioProgressContext } from "./audioPlaylistContextDef";
+import { toProxiedMediaUrl, unwrapProxiedUrl } from "../utils/mediaProxy";
 
 const STORAGE_KEY_QUEUE = "notion_audio_queue";
 const STORAGE_KEY_TITLES = "notion_audio_custom_titles";
 const STORAGE_KEY_LOOP = "notion_audio_is_looping";
 
-// Strip ephemeral AWS S3 query signatures so custom titles & queue dedup survive URL rotation
+// Strip ephemeral AWS S3 query signatures (and proxy wrapper) so custom titles & queue dedup survive URL rotation
 function getStableAudioKey(url) {
   if (!url || typeof url !== "string") return "";
+  const raw = unwrapProxiedUrl(url);
   try {
-    const parsed = new URL(url, "https://dummy.base");
+    const parsed = new URL(raw, "https://dummy.base");
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
-    return url.split("?")[0];
+    return raw.split("?")[0];
   }
 }
 
@@ -191,8 +193,9 @@ export function AudioPlaylistProvider({ children }) {
     }
 
     if (isPlaying) {
-      if (audio.src !== currentTrack.url) {
-        audio.src = currentTrack.url;
+      const playbackUrl = toProxiedMediaUrl(currentTrack.url);
+      if (audio.src !== playbackUrl) {
+        audio.src = playbackUrl;
         audio.currentTime = 0;
       }
       audio.play().catch((err) => {

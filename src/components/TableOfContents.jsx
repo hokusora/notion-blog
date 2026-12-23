@@ -51,7 +51,7 @@ function MediaPayloadWidget({ media, sizeState }) {
     : `${hasEstimates ? "~" : ""}${formatBytes(totalBytes)}`;
 
   return (
-    <div className="mb-4 p-3.5 rounded-xl bg-gradient-to-br from-mint-50/70 via-pink-50/30 to-cream border border-mint-200/60 shadow-xs">
+    <div className="media-payload-box mb-4 p-3.5 rounded-xl bg-gradient-to-br from-mint-50/70 via-pink-50/30 to-cream border border-mint-200/60 shadow-xs">
       {/* Total size row */}
       <div className="flex items-center justify-between mb-2.5 gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -62,7 +62,7 @@ function MediaPayloadWidget({ media, sizeState }) {
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <span
-            className={`font-mono font-bold text-xs sm:text-sm text-mint-700 bg-white/80 px-2 py-0.5 rounded-md shadow-xs border border-mint-200/50 ${
+            className={`media-payload-chip font-mono font-bold text-xs sm:text-sm text-mint-700 bg-white/80 px-2 py-0.5 rounded-md shadow-xs border border-mint-200/50 ${
               isMeasuring ? "animate-pulse" : ""
             }`}
             title={
@@ -88,7 +88,7 @@ function MediaPayloadWidget({ media, sizeState }) {
       {/* Itemized breakdown chips */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-ink-200/40 text-[11px]">
         {images.length > 0 && (
-          <div className="flex items-center justify-between p-1.5 rounded-lg bg-white/60 border border-ink-100/70">
+          <div className="media-payload-chip flex items-center justify-between p-1.5 rounded-lg bg-white/60 border border-ink-100/70">
             <span className="text-ink-600 flex items-center gap-1 truncate">
               <span>🖼️</span>
               <span>{images.length} {images.length === 1 ? "image" : "images"}</span>
@@ -100,7 +100,7 @@ function MediaPayloadWidget({ media, sizeState }) {
         )}
 
         {videos.length > 0 && (
-          <div className="flex items-center justify-between p-1.5 rounded-lg bg-white/60 border border-ink-100/70">
+          <div className="media-payload-chip flex items-center justify-between p-1.5 rounded-lg bg-white/60 border border-ink-100/70">
             <span className="text-ink-600 flex items-center gap-1 truncate">
               <span>🎬</span>
               <span>{videos.length} {videos.length === 1 ? "video" : "videos"}</span>
@@ -112,7 +112,7 @@ function MediaPayloadWidget({ media, sizeState }) {
         )}
 
         {audios.length > 0 && (
-          <div className="flex items-center justify-between p-1.5 rounded-lg bg-white/60 border border-ink-100/70">
+          <div className="media-payload-chip flex items-center justify-between p-1.5 rounded-lg bg-white/60 border border-ink-100/70">
             <span className="text-ink-600 flex items-center gap-1 truncate">
               <span>🎵</span>
               <span>{audios.length} {audios.length === 1 ? "audio" : "audios"}</span>

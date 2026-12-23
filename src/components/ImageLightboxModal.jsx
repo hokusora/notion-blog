@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { toProxiedMediaUrl } from "../utils/mediaProxy";
 
 /**
  * LazyThumbnail:
@@ -176,7 +177,7 @@ function LightboxViewer({ images, initialIndex, onClose }) {
   }, [handleNext, handlePrev, onClose]);
 
   const currentImage = images[currentIndex] || {};
-  const imageSrc = currentImage.src || currentImage.url || "";
+  const imageSrc = toProxiedMediaUrl(currentImage.src || currentImage.url || "");
   const imageAlt = currentImage.alt || currentImage.caption || `Image ${currentIndex + 1}`;
   const caption = currentImage.caption || currentImage.title || "";
 
@@ -190,7 +191,7 @@ function LightboxViewer({ images, initialIndex, onClose }) {
     const preloaders = neighbors
       .filter((idx) => idx !== currentIndex)
       .map((idx) => {
-        const src = images[idx]?.src || images[idx]?.url;
+        const src = toProxiedMediaUrl(images[idx]?.src || images[idx]?.url);
         if (!src) return null;
         const img = new Image();
         img.decoding = "async";
@@ -497,7 +498,7 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             >
               <div className="grid grid-cols-2 gap-2">
                 {images.map((img, idx) => {
-                  const thumbUrl = img.src || img.url || "";
+                  const thumbUrl = toProxiedMediaUrl(img.src || img.url || "");
                   const thumbAlt = img.alt || `Thumb ${idx + 1}`;
                   return (
                     <LazyThumbnail

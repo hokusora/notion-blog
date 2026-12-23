@@ -18,8 +18,10 @@ import "prismjs/components/prism-rust";
 import "prismjs/components/prism-go";
 import "prismjs/components/prism-yaml";
 import SubPageCard from "./SubPageCard";
+import MediaImage from "./MediaImage";
 import { slugifyHeading, slugify } from "../utils/slugify";
 import { useAudioPlaylist } from "../context/useAudioPlaylist";
+import { toProxiedMediaUrl } from "../utils/mediaProxy";
 
 // Audio file detection regex supporting Notion AWS S3 query parameters
 const AUDIO_REGEX = /\.(mp3|wav|m4a|aac)(\?.*)?$/i;
@@ -120,12 +122,12 @@ function AudioPlayerBlock({ audioUrl, caption = "", defaultTitle = "" }) {
         </div>
       </div>
 
-      {/* Audio Element */}
+      {/* Audio Element (routed via Cloudflare Worker proxy when configured) */}
       <audio
         controls
         preload="none"
         className="w-full h-10 accent-current"
-        src={audioUrl}
+        src={toProxiedMediaUrl(audioUrl)}
       >
         Your browser does not support the audio element.
       </audio>
@@ -933,7 +935,7 @@ export default function NotionBlockRenderer({
                 {emoji ? (
                   <span className="text-2xl shrink-0 select-none leading-none pt-0.5">{emoji}</span>
                 ) : iconUrl ? (
-                  <img src={iconUrl} alt="Callout icon" className="w-6 h-6 shrink-0 object-contain pt-0.5" />
+                  <img src={toProxiedMediaUrl(iconUrl)} alt="Callout icon" className="w-6 h-6 shrink-0 object-contain pt-0.5" />
                 ) : (
                   <span className="text-2xl shrink-0 select-none leading-none pt-0.5">💡</span>
                 )}
@@ -1032,12 +1034,13 @@ export default function NotionBlockRenderer({
                   className="relative overflow-hidden rounded-2xl shadow-sm border border-pink-100/50 cursor-zoom-in hover:shadow-lg transition-all duration-200 group/img focus:outline-none focus:ring-2 focus:ring-pink-400"
                   title="Click to view in fullscreen gallery"
                 >
-                  <img
+                  <MediaImage
                     src={url}
                     alt={caption || "Post media"}
                     loading="lazy"
                     decoding="async"
                     className="w-full max-h-[650px] object-contain transition-transform duration-300 group-hover/img:scale-[1.015]"
+                    fallbackClassName="w-full min-h-[160px]"
                   />
                   {/* Subtle hover badge */}
                   <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-md text-white text-[11px] font-medium px-2.5 py-1 rounded-lg opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1.5 pointer-events-none shadow-md">
@@ -1068,7 +1071,7 @@ export default function NotionBlockRenderer({
                   playsInline
                   preload="none"
                   className="w-full max-h-[500px] object-contain mx-auto"
-                  src={url}
+                  src={toProxiedMediaUrl(url)}
                 >
                   Your browser does not support the video tag.
                 </video>

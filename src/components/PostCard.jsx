@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "react-router-dom";
+import { toProxiedMediaUrl } from "../utils/mediaProxy";
 
 // ============================================================
 // POST CARD — Editorial layout card.
@@ -15,8 +16,8 @@ export default function PostCard({ article, index = 0, theme = {} }) {
   // ── Original data extraction — UNCHANGED ──
   const { title, slug, excerpt, coverImage, tags } = article.fields;
 
-  // Original image URL logic — UNCHANGED
-  const imageUrl = coverImage?.fields?.file?.url || "";
+  // Original image URL logic — routed via Cloudflare Worker proxy when configured
+  const imageUrl = toProxiedMediaUrl(coverImage?.fields?.file?.url || "");
 
   // Lấy category từ linked entry (References field), fallback về tags
   const categoryEntry = article.fields.category;

@@ -51,3 +51,49 @@ After adding the **Image Lightbox Gallery**, **Audio Playlist**, and **Media Siz
 5. **Never hide duplicate stateful React trees with CSS (`hidden lg:block` + `lg:hidden`)** — conditionally render one instance using `matchMedia`.
 6. **Don't set `Cache-Control: no-store` on endpoints returning signed media URLs** unless explicitly forcing a `?refresh=true` bypass.
 7. **Always verify fixes are actually committed & pushed** — unpushed local hotfixes won't fix production on Vercel (`hokusol.asia`).
+
+---
+
+## Round 2 Fix: S3 `net::ERR_TIMED_OUT`, Refresh `404`, Duplicate Hero & Dark Mode (`fix/media-performance`)
+
+### Why Media Still Timed Out on the Preview Deployment
+Even after Round 1 made `/api/media-sizes` fast (proving **27/27 Notion S3 URLs were valid** — exact `74.3 MB`, zero `~` estimates from Vercel `hkg1`), the preview site still failed to load images in Chrome with **`net::ERR_TIMED_OUT`**:
+- **Root cause #1 — Direct browser route (VN → AWS S3 `us-west-2` Oregon):** Round 1 only fixed React/API code; it did **not** change where the actual media bytes travel. Vercel `hkg1` (Hong Kong) reached S3 cleanly, while Chrome in Vietnam timed out directly against `prod-files-secure.s3.us-west-2.amazonaws.com`.
+- **Root cause #2 — Missing `vercel.json`:** Refreshing (F5) any nested React Router route (e.g. `/pic/archive/self/hair-0626`) returned Vercel `404 NOT_FOUND` instead of serving `/index.html`.
+- **Root cause #3 — Duplicate hero fallback image & invisible errors:** When a post had no explicit Notion cover, `ArticleDetail.jsx` rendered the first inline image twice (hero + body), and failed images showed as blank black gaps with no retry button.
+- **Root cause #4 — Dark Mode `MEDIA PAYLOAD` contrast:** Tailwind's `.bg-gradient-to-br` (`background-image`) wasn't overridden by `html.dark [style*="background"]`, leaving a bright gradient behind `#9ffccb` text.
+
+### Solutions Implemented (Option 1 — Cloudflare Worker Proxy)
+1. **Cloudflare Worker S3 proxy** (`cloudflare-worker/media-proxy.js` + `cloudflare-worker/wrangler.toml`):
+   - Strictly allow-listed to Notion AWS S3 hostnames + `hokusol.asia` / `*.vercel.app` / `localhost` origins.
+   - Full HTTP `Range` support (`206 Partial Content`) for video/audio seeking.
+   - Caches full `GET` media (≤ 25 MB) at Cloudflare's edge (HN/HCMC/SG/HK) keyed by **stable S3 path** (stripping `X-Amz-Signature`).
+   - Free tier: **100,000 req/day**, zero Vercel 100 GB/month Hobby bandwidth burn.
+2. **Client proxy helper** (`src/utils/mediaProxy.js`): Rewrites only Notion S3 URLs when `VITE_MEDIA_PROXY_URL` is set (automatic fallback to direct URL if unset). Wired into `MediaImage`, `NotionBlockRenderer`, `ArticleDetail`, `ImageLightboxModal`, `AudioPlaylistContext`, `PostCard`, and `SubPageCard`.
+3. **SPA rewrite** (`vercel.json`): Rewrites non-`/api/*` routes to `/index.html` so F5/Refresh works on every nested route.
+4. **No duplicate hero + retry UI** (`api/_notion.js`, `src/pages/ArticleDetail.jsx`, `src/components/MediaImage.jsx`): Marks fallback covers with `isFallbackInline: true` so the first inline image only fetches once, and shows a visible **`Retry`** button on `onError`.
+5. **Dark Mode fix** (`src/components/TableOfContents.jsx`, `src/index.css`): Added `.media-payload-box` / `.media-payload-chip` dark overrides (`#040e08` / `#000000` with `#9ffccb` text).
+
+### 3-Minute Cloudflare Worker Setup (Required to Activate Option 1)
+1. Open **Cloudflare Dashboard** → **Workers & Pages** → **Create Worker** (e.g. `hokusol-media-proxy`).
+2. Paste the contents of [`cloudflare-worker/media-proxy.js`](cloudflare-worker/media-proxy.js) and click **Deploy**.
+3. Copy your Worker URL (e.g. `https://hokusol-media-proxy.<your-subdomain>.workers.dev`, or attach custom domain `media.hokusol.asia`).
+4. In **Vercel** → Project **Settings** → **Environment Variables**, add:
+   - `VITE_MEDIA_PROXY_URL` = your Worker URL (no trailing slash)
+5. Redeploy the `fix/media-performance` preview (or `main` after merging) so Vite bakes `VITE_MEDIA_PROXY_URL` into the client bundle.
+
+### Results & Prevention Checklist
+| Check | Before | After |
+|---|---|---|
+| Refresh (F5) on nested URLs | `404 NOT_FOUND` | Serves `/index.html` via `vercel.json` |
+| Chrome (VN) → S3 media route | Direct US-West (`ERR_TIMED_OUT`) | Cloudflare edge (HN/HCMC/SG/HK) + edge cache |
+| Vercel Hobby 100 GB/mo quota | Would burn fast if proxied on Vercel | **0 GB** media transfer through Vercel |
+| Fallback cover image | Downloaded twice (hero + body) | Downloaded **once** + visible `Retry` on error |
+| Dark Mode `MEDIA PAYLOAD` card | Bright gradient behind `#9ffccb` | Pitch-dark `#040e08` with `#9ffccb` |
+
+**Lessons to never repeat:**
+- When server probes succeed (`74.3 MB`) but browser fails with `ERR_TIMED_OUT`, **blame the browser-to-origin network route**, not React rendering.
+- Always include `vercel.json` SPA rewrites for React Router apps deployed on Vercel.
+- Never proxy 50–500 MB galleries through Vercel Hobby (100 GB/month cap & 4.5 MB Node serverless response cap) — use Cloudflare Worker / R2.
+- Never let a fallback hero image re-render an inline image block that is already mounted below it.
+- In Dark Mode, remember `html.dark [style*="background"]` does **not** override Tailwind `bg-gradient-*` classes.

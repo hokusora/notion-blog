@@ -943,7 +943,11 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
         const firstImg = rootBlocks.find((b) => b.type === "image");
         const fallbackUrl = firstImg?.image?.file?.url || firstImg?.image?.external?.url || null;
         if (fallbackUrl) {
-          rootArticle.fields.coverImage = { fields: { file: { url: fallbackUrl } } };
+          rootArticle.fields.coverImage = {
+            fields: { file: { url: fallbackUrl } },
+            isNativeCover: false,
+            isFallbackInline: true,
+          };
         }
       }
     }

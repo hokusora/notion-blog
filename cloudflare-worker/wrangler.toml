@@ -1,0 +1,8 @@
+name = "hokusol-media-proxy"
+main = "media-proxy.js"
+compatibility_date = "2025-01-01"
+
+# Optional custom domain after adding hokusol.asia to Cloudflare:
+# routes = [
+#   { pattern = "media.hokusol.asia/*", custom_domain = true }
+# ]

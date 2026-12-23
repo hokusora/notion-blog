@@ -8,8 +8,10 @@ import NotionBlockRenderer from "../components/NotionBlockRenderer";
 import SubPageCard from "../components/SubPageCard";
 import ImageLightboxModal from "../components/ImageLightboxModal";
 import AudioPlaylistCard from "../components/AudioPlaylistCard";
+import MediaImage from "../components/MediaImage";
 import { slugifyHeading } from "../utils/slugify";
 import { useIsDesktop } from "../hooks/useIsDesktop";
+import { toProxiedMediaUrl } from "../utils/mediaProxy";
 
 // Helper to extract text from React children tree
 function getChildrenText(children) {
@@ -92,13 +94,12 @@ const ArticleDetail = () => {
   const fontClass = post.fontClass || post.Font || post.font || "font-default";
   const textColor = post.textColor || post.TextColor || post.text_color || post.Color || post.color || "#30a6a6";
 
-  let imageUrl = coverImage?.fields?.file?.url || (typeof coverImage === "string" ? coverImage : null);
-  if (!imageUrl && Array.isArray(blocks)) {
-    const firstImgBlock = blocks.find((b) => b.type === "image");
-    if (firstImgBlock?.image) {
-      imageUrl = firstImgBlock.image.file?.url || firstImgBlock.image.external?.url || null;
-    }
-  }
+  // Distinguish explicit page cover from fallback inline image so we NEVER fetch & render
+  // the first inline image twice (once as hero, once in the article body).
+  const explicitCoverUrl =
+    coverImage?.fields?.file?.url || (typeof coverImage === "string" ? coverImage : null);
+  const hasExplicitCover = Boolean(explicitCoverUrl && !coverImage?.isFallbackInline);
+  const imageUrl = hasExplicitCover ? explicitCoverUrl : null;
 
   const galleryImages = useMemo(() => {
     if (!article) return [];
@@ -421,7 +422,7 @@ const ArticleDetail = () => {
               playsInline
               preload="none"
               className="w-full max-h-[500px] object-contain mx-auto"
-              src={href}
+              src={toProxiedMediaUrl(href)}
             >
               Your browser does not support the video tag.
             </video>
@@ -447,12 +448,13 @@ const ArticleDetail = () => {
               className="relative overflow-hidden rounded-2xl shadow-sm border border-pink-100/50 cursor-zoom-in hover:shadow-lg transition-all duration-200 group/img focus:outline-none"
               title="Click to view in fullscreen gallery"
             >
-              <img
+              <MediaImage
                 src={href}
                 alt={altText}
                 loading="lazy"
                 decoding="async"
                 className="w-full max-h-[650px] object-contain transition-transform duration-300 group-hover/img:scale-[1.015]"
+                fallbackClassName="w-full min-h-[160px]"
               />
               <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-md text-white text-[11px] font-medium px-2.5 py-1 rounded-lg opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1.5 pointer-events-none shadow-md">
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -521,12 +523,13 @@ const ArticleDetail = () => {
           className="relative overflow-hidden rounded-2xl shadow-sm border border-pink-100/50 cursor-zoom-in hover:shadow-lg transition-all duration-200 group/img focus:outline-none"
           title="Click to view in fullscreen gallery"
         >
-          <img
+          <MediaImage
             src={src}
             alt={alt || "Post media"}
             loading="lazy"
             decoding="async"
             className="w-full max-h-[650px] object-contain transition-transform duration-300 group-hover/img:scale-[1.015]"
+            fallbackClassName="w-full min-h-[160px]"
             {...props}
           />
           <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-md text-white text-[11px] font-medium px-2.5 py-1 rounded-lg opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1.5 pointer-events-none shadow-md">
@@ -706,16 +709,18 @@ const ArticleDetail = () => {
             </h1>
           </header>
 
-          {/* Standalone Hero Banner or Clean Gradient Placeholder with Gallery trigger */}
+          {/* Standalone Hero Banner (only when post has an explicit cover — avoids duplicating first inline image) */}
           {imageUrl ? (
             <div className="relative group mb-8 rounded-2xl overflow-hidden shadow-sm">
-              <img
+              <MediaImage
                 src={imageUrl}
                 alt={title}
+                loading="eager"
                 decoding="async"
                 fetchPriority="high"
                 onClick={() => openLightboxAtUrl(imageUrl)}
                 className="w-full h-64 md:h-96 object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.01]"
+                fallbackClassName="w-full h-64 md:h-96"
               />
               {galleryImages.length > 1 && (
                 <button
@@ -732,6 +737,22 @@ const ArticleDetail = () => {
                   <span>Open Gallery ({galleryImages.length} photos)</span>
                 </button>
               )}
+            </div>
+          ) : galleryImages.length > 1 ? (
+            <div className="mb-8 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setLightboxIndex(0);
+                  setLightboxOpen(true);
+                }}
+                className="bg-black/75 hover:bg-black/90 backdrop-blur-md text-white text-xs font-semibold px-5 py-2.5 rounded-xl flex items-center gap-2 shadow-lg border border-white/20 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <svg className="w-4 h-4 text-pink-400" fill="currentColor" viewBox="0 0 20 20">
+                  <path d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 13a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                </svg>
+                <span>Open Gallery ({galleryImages.length} photos)</span>
+              </button>
             </div>
           ) : (
             <div className="w-full h-48 md:h-64 rounded-2xl shadow-sm mb-8 border border-ink-300/20 bg-gradient-to-br from-mint-500/10 via-pink-500/10 to-indigo-500/10 p-8 flex flex-col items-center justify-center text-center">

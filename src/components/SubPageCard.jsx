@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { slugify } from "../utils/slugify";
+import { toProxiedMediaUrl } from "../utils/mediaProxy";
 
 /**
  * SubPageCard
@@ -60,9 +61,10 @@ export default function SubPageCard({
         {cover ? (
           <div className="w-44 sm:w-56 shrink-0 relative overflow-hidden self-stretch m-0 bg-ink-100">
             <img
-              src={cover}
+              src={toProxiedMediaUrl(cover)}
               alt={cleanTitle}
               loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover block absolute inset-0 m-0 p-0 rounded-none shadow-none group-hover:scale-105 transition-transform duration-300"
             />
           </div>

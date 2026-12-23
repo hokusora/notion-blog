@@ -523,6 +523,20 @@ html.dark img {
   border-color: var(--theme-dark-border) !important;
 }
 
+/* Media Payload Widget Dark Mode Contrast Fix (overrides Tailwind bg-gradient-to-br) */
+html.dark .media-payload-box {
+  background-color: #040e08 !important;
+  background-image: none !important;
+  border-color: var(--theme-dark-border) !important;
+}
+
+html.dark .media-payload-chip {
+  background-color: #000000 !important;
+  background-image: none !important;
+  border-color: var(--theme-dark-border) !important;
+  color: var(--theme-dark-text) !important;
+}
+
 /* ============================================================
    NOTION CODE BLOCK — DUAL-THEME ISOLATION & SYNTAX STYLING
    Preserves vibrant language syntax colors and Notion dimensions
