@@ -1,11 +1,31 @@
 import { useState } from "react";
-import { useAudioPlaylist } from "../context/useAudioPlaylist";
+import { useAudioPlaylist, useAudioProgress } from "../context/useAudioPlaylist";
 
 function formatTime(seconds) {
   if (isNaN(seconds) || seconds < 0) return "0:00";
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
+}
+
+function TrackProgressBar({ onSeek }) {
+  const { currentTime, duration } = useAudioProgress();
+  return (
+    <div className="space-y-1">
+      <input
+        type="range"
+        min={0}
+        max={duration || 100}
+        value={currentTime}
+        onChange={(e) => onSeek(Number(e.target.value))}
+        className="w-full h-1.5 rounded-lg appearance-none cursor-pointer accent-current bg-current/20"
+      />
+      <div className="flex justify-between text-[10px] font-mono opacity-70">
+        <span>{formatTime(currentTime)}</span>
+        <span>{formatTime(duration)}</span>
+      </div>
+    </div>
+  );
 }
 
 export default function AudioPlaylistCard() {
@@ -15,8 +35,7 @@ export default function AudioPlaylistCard() {
     currentTrack,
     isPlaying,
     isLoopingCurrent,
-    currentTime,
-    duration,
+    audioError,
     playTrack,
     togglePlay,
     nextTrack,
@@ -174,21 +193,14 @@ export default function AudioPlaylistCard() {
                 )}
               </div>
 
-              {/* Progress Slider & Timestamps */}
-              <div className="space-y-1">
-                <input
-                  type="range"
-                  min={0}
-                  max={duration || 100}
-                  value={currentTime}
-                  onChange={(e) => seekTo(Number(e.target.value))}
-                  className="w-full h-1.5 rounded-lg appearance-none cursor-pointer accent-current bg-current/20"
-                />
-                <div className="flex justify-between text-[10px] font-mono opacity-70">
-                  <span>{formatTime(currentTime)}</span>
-                  <span>{formatTime(duration)}</span>
-                </div>
-              </div>
+              {/* Progress Slider & Timestamps (isolated subscriber prevents full-list re-renders) */}
+              <TrackProgressBar onSeek={seekTo} />
+
+              {audioError && (
+                <p className="text-[10px] text-red-500 font-medium leading-snug">
+                  {audioError}
+                </p>
+              )}
 
               {/* Controls Row: Prev, Play/Pause, Next, Loop */}
               <div className="flex items-center justify-between pt-1">

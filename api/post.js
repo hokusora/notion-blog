@@ -15,11 +15,18 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
-  // Disable caching so edits made in Notion reflect immediately upon browser refresh
-  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-  res.setHeader("Pragma", "no-cache");
-  res.setHeader("Expires", "0");
-  res.setHeader("Surrogate-Control", "no-store");
+  const refresh = req.query?.refresh === "true" || req.query?.refresh === "1";
+
+  // Allow short private browser caching so reloads reuse the exact same S3 signed URLs
+  // (Notion S3 URLs stay valid for 60 min). Pass ?refresh=true to bypass immediately.
+  if (refresh) {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Surrogate-Control", "no-store");
+  } else {
+    res.setHeader("Cache-Control", "private, max-age=600");
+  }
 
   if (req.method === "OPTIONS") {
     if (typeof res.status === "function") {
@@ -30,7 +37,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    const refresh = req.query?.refresh === "true" || req.query?.refresh === "1";
     let rawSlug = req.query?.slug || req.query?.path || req.params?.slug || req.params?.["0"] || req.params?.[0];
     if (Array.isArray(rawSlug)) {
       rawSlug = rawSlug.join("/");

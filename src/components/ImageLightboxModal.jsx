@@ -1,5 +1,87 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 
+/**
+ * LazyThumbnail:
+ * Prevents opening a 50–100+ photo gallery from firing 100 simultaneous full-resolution
+ * AWS S3 downloads. Only attaches `src` once the thumbnail scrolls near the drawer viewport
+ * (or becomes the active image). Once loaded, it stays mounted for instant scrolling.
+ */
+function LazyThumbnail({
+  src,
+  alt,
+  index,
+  isActive,
+  scrollRootRef,
+  onSelect,
+  setRef,
+}) {
+  const buttonRef = useRef(null);
+  const [hasEntered, setHasEntered] = useState(
+    () => typeof IntersectionObserver === "undefined"
+  );
+  const shouldLoad = hasEntered || isActive;
+
+  useEffect(() => {
+    if (shouldLoad) return;
+    const node = buttonRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setHasEntered(true);
+          observer.disconnect();
+        }
+      },
+      {
+        root: scrollRootRef?.current || null,
+        rootMargin: "200px 0px",
+        threshold: 0.01,
+      }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shouldLoad, scrollRootRef]);
+
+  return (
+    <button
+      ref={(el) => {
+        buttonRef.current = el;
+        setRef(el);
+      }}
+      type="button"
+      onClick={onSelect}
+      className={`relative aspect-[3/4] rounded-md overflow-hidden transition-all duration-150 focus:outline-none group bg-neutral-900 ${
+        isActive
+          ? "ring-2 ring-red-500 ring-offset-2 ring-offset-black scale-[0.98] shadow-md shadow-red-500/30"
+          : "opacity-60 hover:opacity-100 hover:scale-[1.02]"
+      }`}
+      title={`Go to image ${index + 1}`}
+    >
+      {shouldLoad ? (
+        <img
+          src={src}
+          alt={alt}
+          decoding="async"
+          className="w-full h-full object-cover select-none"
+        />
+      ) : (
+        <div className="w-full h-full bg-neutral-800/60" aria-hidden="true" />
+      )}
+      <span
+        className={`absolute top-1 left-1 text-[9px] font-mono px-1 rounded ${
+          isActive
+            ? "bg-red-600 text-white font-bold"
+            : "bg-black/60 text-neutral-300 group-hover:bg-black/80"
+        }`}
+      >
+        {index + 1}
+      </span>
+    </button>
+  );
+}
+
 function LightboxViewer({ images, initialIndex, onClose }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -9,8 +91,10 @@ function LightboxViewer({ images, initialIndex, onClose }) {
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [showDrawer, setShowDrawer] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mainLoadedSrc, setMainLoadedSrc] = useState("");
 
   const containerRef = useRef(null);
+  const drawerScrollRef = useRef(null);
   const thumbnailRefs = useRef([]);
   const touchStartRef = useRef({ x: 0, y: 0 });
 
@@ -91,6 +175,35 @@ function LightboxViewer({ images, initialIndex, onClose }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleNext, handlePrev, onClose]);
 
+  const currentImage = images[currentIndex] || {};
+  const imageSrc = currentImage.src || currentImage.url || "";
+  const imageAlt = currentImage.alt || currentImage.caption || `Image ${currentIndex + 1}`;
+  const caption = currentImage.caption || currentImage.title || "";
+
+  // Gentle adjacent preloading: only AFTER current main image finishes loading
+  useEffect(() => {
+    if (!imageSrc || mainLoadedSrc !== imageSrc || images.length <= 1) return;
+    const neighbors = [
+      (currentIndex + 1) % images.length,
+      (currentIndex - 1 + images.length) % images.length,
+    ];
+    const preloaders = neighbors
+      .filter((idx) => idx !== currentIndex)
+      .map((idx) => {
+        const src = images[idx]?.src || images[idx]?.url;
+        if (!src) return null;
+        const img = new Image();
+        img.decoding = "async";
+        img.src = src;
+        return img;
+      });
+    return () => {
+      preloaders.forEach((img) => {
+        if (img) img.onload = null;
+      });
+    };
+  }, [currentIndex, imageSrc, images, mainLoadedSrc]);
+
   // Fullscreen toggle helper
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -155,11 +268,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
     }
   };
 
-  const currentImage = images[currentIndex] || {};
-  const imageSrc = currentImage.src || currentImage.url || "";
-  const imageAlt = currentImage.alt || currentImage.caption || `Image ${currentIndex + 1}`;
-  const caption = currentImage.caption || currentImage.title || "";
-
   return (
     <div
       ref={containerRef}
@@ -187,7 +295,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
 
         {/* Right Action Icons: Zoom, Play/Pause, Grid Toggle, Fullscreen, Close */}
         <div className="flex items-center gap-1 sm:gap-2">
-          {/* Zoom Toggle */}
           <button
             type="button"
             onClick={toggleZoom}
@@ -211,7 +318,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             </svg>
           </button>
 
-          {/* Autoplay / Slideshow Toggle */}
           <button
             type="button"
             onClick={() => setIsPlaying((p) => !p)}
@@ -232,7 +338,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             )}
           </button>
 
-          {/* Grid / Thumbnail Drawer Toggle (3x3 grid icon like reference) */}
           <button
             type="button"
             onClick={() => setShowDrawer((prev) => !prev)}
@@ -247,7 +352,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             </svg>
           </button>
 
-          {/* Fullscreen Toggle */}
           <button
             type="button"
             onClick={toggleFullscreen}
@@ -274,7 +378,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             </svg>
           </button>
 
-          {/* Close Button */}
           <button
             type="button"
             onClick={onClose}
@@ -311,7 +414,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
           onTouchEnd={handleTouchEnd}
           onDoubleClick={toggleZoom}
         >
-          {/* Previous Arrow Button */}
           {images.length > 1 && (
             <button
               type="button"
@@ -326,7 +428,7 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             </button>
           )}
 
-          {/* Active Image Canvas */}
+          {/* Persistent <img> element (no key teardown on every arrow press) */}
           <div
             className={`max-w-full max-h-full flex items-center justify-center transition-transform duration-150 ${
               zoomLevel > 1 ? (isDragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in"
@@ -338,15 +440,16 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             }}
           >
             <img
-              key={imageSrc}
               src={imageSrc}
               alt={imageAlt}
+              decoding="async"
+              fetchPriority="high"
+              onLoad={() => setMainLoadedSrc(imageSrc)}
               className="max-h-[82vh] sm:max-h-[86vh] max-w-[92vw] sm:max-w-full object-contain rounded-lg shadow-2xl pointer-events-none select-none transition-opacity duration-200"
               draggable={false}
             />
           </div>
 
-          {/* Next Arrow Button */}
           {images.length > 1 && (
             <button
               type="button"
@@ -361,7 +464,6 @@ function LightboxViewer({ images, initialIndex, onClose }) {
             </button>
           )}
 
-          {/* Bottom Caption Pill */}
           {caption && (
             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-xl px-4 py-2 bg-black/75 backdrop-blur-md rounded-xl border border-white/10 text-xs sm:text-sm text-neutral-200 text-center line-clamp-2 shadow-lg">
               {caption}
@@ -369,10 +471,9 @@ function LightboxViewer({ images, initialIndex, onClose }) {
           )}
         </div>
 
-        {/* ── Vertical Right Sidebar Drawer (Matching User Reference) ── */}
+        {/* ── Vertical Right Sidebar Drawer (Windowed Lazy Thumbnails) ── */}
         {showDrawer && (
           <aside className="w-40 sm:w-56 md:w-64 shrink-0 bg-[#121212] border-l border-white/10 flex flex-col z-20 shadow-2xl transition-all duration-300 overflow-hidden">
-            {/* Drawer Title Header */}
             <div className="p-3 border-b border-white/10 flex items-center justify-between text-xs text-neutral-400 font-medium">
               <span className="flex items-center gap-1.5 font-semibold text-neutral-300">
                 <span>Gallery List</span>
@@ -390,48 +491,31 @@ function LightboxViewer({ images, initialIndex, onClose }) {
               </button>
             </div>
 
-            {/* 2-Column Vertical Thumbnail Grid with Red Active Border */}
-            <div className="flex-1 overflow-y-auto p-2 sm:p-2.5 custom-lightbox-scrollbar">
+            <div
+              ref={drawerScrollRef}
+              className="flex-1 overflow-y-auto p-2 sm:p-2.5 custom-lightbox-scrollbar"
+            >
               <div className="grid grid-cols-2 gap-2">
                 {images.map((img, idx) => {
-                  const isActive = idx === currentIndex;
                   const thumbUrl = img.src || img.url || "";
                   const thumbAlt = img.alt || `Thumb ${idx + 1}`;
-
                   return (
-                    <button
+                    <LazyThumbnail
                       key={img.id || `${thumbUrl}-${idx}`}
-                      ref={(el) => (thumbnailRefs.current[idx] = el)}
-                      type="button"
-                      onClick={() => {
+                      src={thumbUrl}
+                      alt={thumbAlt}
+                      index={idx}
+                      isActive={idx === currentIndex}
+                      scrollRootRef={drawerScrollRef}
+                      setRef={(el) => {
+                        thumbnailRefs.current[idx] = el;
+                      }}
+                      onSelect={() => {
                         setCurrentIndex(idx);
                         setZoomLevel(1);
                         setPan({ x: 0, y: 0 });
                       }}
-                      className={`relative aspect-[3/4] rounded-md overflow-hidden transition-all duration-150 focus:outline-none group ${
-                        isActive
-                          ? "ring-2 ring-red-500 ring-offset-2 ring-offset-black scale-[0.98] shadow-md shadow-red-500/30"
-                          : "opacity-60 hover:opacity-100 hover:scale-[1.02]"
-                      }`}
-                      title={`Go to image ${idx + 1}`}
-                    >
-                      <img
-                        src={thumbUrl}
-                        alt={thumbAlt}
-                        loading="lazy"
-                        className="w-full h-full object-cover select-none"
-                      />
-                      {/* Image Index Overlay */}
-                      <span
-                        className={`absolute top-1 left-1 text-[9px] font-mono px-1 rounded ${
-                          isActive
-                            ? "bg-red-600 text-white font-bold"
-                            : "bg-black/60 text-neutral-300 group-hover:bg-black/80"
-                        }`}
-                      >
-                        {idx + 1}
-                      </span>
-                    </button>
+                    />
                   );
                 })}
               </div>
@@ -455,7 +539,6 @@ export default function ImageLightboxModal({
 
   return (
     <LightboxViewer
-      key={`${isOpen}-${initialIndex}-${images.length}`}
       images={images}
       initialIndex={initialIndex}
       onClose={onClose}

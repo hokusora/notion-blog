@@ -9,6 +9,7 @@ import SubPageCard from "../components/SubPageCard";
 import ImageLightboxModal from "../components/ImageLightboxModal";
 import AudioPlaylistCard from "../components/AudioPlaylistCard";
 import { slugifyHeading } from "../utils/slugify";
+import { useIsDesktop } from "../hooks/useIsDesktop";
 
 // Helper to extract text from React children tree
 function getChildrenText(children) {
@@ -72,6 +73,7 @@ const ArticleDetail = () => {
   const [article, setArticle] = useState(null);
   const [loading, setLoading] = useState(true);
   const articleRef = useRef(null);
+  const isDesktop = useIsDesktop();
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -417,7 +419,7 @@ const ArticleDetail = () => {
             <video
               controls
               playsInline
-              preload="metadata"
+              preload="none"
               className="w-full max-h-[500px] object-contain mx-auto"
               src={href}
             >
@@ -449,6 +451,7 @@ const ArticleDetail = () => {
                 src={href}
                 alt={altText}
                 loading="lazy"
+                decoding="async"
                 className="w-full max-h-[650px] object-contain transition-transform duration-300 group-hover/img:scale-[1.015]"
               />
               <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-md text-white text-[11px] font-medium px-2.5 py-1 rounded-lg opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1.5 pointer-events-none shadow-md">
@@ -522,6 +525,7 @@ const ArticleDetail = () => {
             src={src}
             alt={alt || "Post media"}
             loading="lazy"
+            decoding="async"
             className="w-full max-h-[650px] object-contain transition-transform duration-300 group-hover/img:scale-[1.015]"
             {...props}
           />
@@ -708,6 +712,8 @@ const ArticleDetail = () => {
               <img
                 src={imageUrl}
                 alt={title}
+                decoding="async"
+                fetchPriority="high"
                 onClick={() => openLightboxAtUrl(imageUrl)}
                 className="w-full h-64 md:h-96 object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.01]"
               />
@@ -741,11 +747,13 @@ const ArticleDetail = () => {
           {/* Thin rule before body */}
           <div className="border-t border-ink-300/50 mb-10" />
 
-          {/* Mobile / Tablet Collapsible Table of Contents & Playlist */}
-          <div className="lg:hidden space-y-4">
-            <TableOfContents content={content} blocks={blocks} variant="mobile" />
-            <AudioPlaylistCard />
-          </div>
+          {/* Mobile / Tablet Collapsible Table of Contents & Playlist (single-mount) */}
+          {!isDesktop && (
+            <div className="space-y-4">
+              <TableOfContents content={content} blocks={blocks} variant="mobile" />
+              <AudioPlaylistCard />
+            </div>
+          )}
 
           {/* 
             Sequential Block Renderer:
@@ -778,11 +786,13 @@ const ArticleDetail = () => {
           </div>
         </article>
 
-        {/* Desktop Sticky Side Table of Contents & Audio Playlist */}
-        <aside className="hidden lg:block w-64 xl:w-72 shrink-0 sticky top-24 pt-2 space-y-4">
-          <TableOfContents content={content} blocks={blocks} variant="desktop" />
-          <AudioPlaylistCard />
-        </aside>
+        {/* Desktop Sticky Side Table of Contents & Audio Playlist (single-mount) */}
+        {isDesktop && (
+          <aside className="w-64 xl:w-72 shrink-0 sticky top-24 pt-2 space-y-4">
+            <TableOfContents content={content} blocks={blocks} variant="desktop" />
+            <AudioPlaylistCard />
+          </aside>
+        )}
       </div>
 
       {/* Fullscreen Lightbox Gallery Modal with Thumbnails & Slideshow */}

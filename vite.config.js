@@ -29,6 +29,31 @@ function apiMiddlewarePlugin() {
             req.query = Object.fromEntries(url.searchParams);
             return categoriesHandler(req, res);
           }
+          if (url.pathname === "/api/media-sizes" || url.pathname === "/api/verify-passcode") {
+            const readJsonBody = () =>
+              new Promise((resolve) => {
+                if (req.method !== "POST" && req.method !== "PUT") return resolve({});
+                let raw = "";
+                req.on("data", (chunk) => {
+                  raw += chunk;
+                });
+                req.on("end", () => {
+                  try {
+                    resolve(raw ? JSON.parse(raw) : {});
+                  } catch {
+                    resolve({});
+                  }
+                });
+              });
+            req.query = Object.fromEntries(url.searchParams);
+            req.body = await readJsonBody();
+            if (url.pathname === "/api/media-sizes") {
+              const { default: mediaSizesHandler } = await import("./api/media-sizes.js");
+              return mediaSizesHandler(req, res);
+            }
+            const { default: verifyPasscodeHandler } = await import("./api/verify-passcode.js");
+            return verifyPasscodeHandler(req, res);
+          }
           if (url.pathname === "/api/health") {
             res.statusCode = 200;
             res.setHeader("Content-Type", "application/json");

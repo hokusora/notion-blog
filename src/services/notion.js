@@ -26,16 +26,24 @@ export const getArticles = async () => {
   }
 };
 
-export const getArticleBySlug = async (slug) => {
+export const getArticleBySlug = async (slug, { refresh = false } = {}) => {
   try {
     const cleanSlug = String(slug || "").trim().replace(/^\/+|\/+$/g, "");
-    const res = await fetch(`/api/post?slug=${encodeURIComponent(cleanSlug)}`, {
-      cache: "no-store",
-      headers: {
-        "Pragma": "no-cache",
-        "Cache-Control": "no-cache",
-      },
-    });
+    const query = refresh
+      ? `/api/post?slug=${encodeURIComponent(cleanSlug)}&refresh=true`
+      : `/api/post?slug=${encodeURIComponent(cleanSlug)}`;
+    const res = await fetch(
+      query,
+      refresh
+        ? {
+            cache: "no-store",
+            headers: {
+              Pragma: "no-cache",
+              "Cache-Control": "no-cache",
+            },
+          }
+        : undefined
+    );
     if (!res.ok) {
       throw new Error(`HTTP error! status: ${res.status}`);
     }

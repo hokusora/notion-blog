@@ -123,7 +123,7 @@ function AudioPlayerBlock({ audioUrl, caption = "", defaultTitle = "" }) {
       {/* Audio Element */}
       <audio
         controls
-        preload="metadata"
+        preload="none"
         className="w-full h-10 accent-current"
         src={audioUrl}
       >
@@ -1036,6 +1036,7 @@ export default function NotionBlockRenderer({
                     src={url}
                     alt={caption || "Post media"}
                     loading="lazy"
+                    decoding="async"
                     className="w-full max-h-[650px] object-contain transition-transform duration-300 group-hover/img:scale-[1.015]"
                   />
                   {/* Subtle hover badge */}
@@ -1065,7 +1066,7 @@ export default function NotionBlockRenderer({
                 <video
                   controls
                   playsInline
-                  preload="metadata"
+                  preload="none"
                   className="w-full max-h-[500px] object-contain mx-auto"
                   src={url}
                 >

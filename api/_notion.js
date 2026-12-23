@@ -294,9 +294,10 @@ export function isPagePublished(page) {
 
 // In-memory cache for block children and resolved articles to keep child pages snappy.
 // S3 expiring URL safeguard: Notion AWS S3 presigned URLs expire after 1 hour (X-Amz-Expires=3600).
-// In development mode, cache TTL is set to 0 to bypass caching and enable live reload on browser refresh.
+// Keep TTL well below 60 min (15 min prod / 5 min dev) so reloads reuse identical S3 URLs
+// and hit browser disk cache instead of re-downloading all media from scratch.
 const isDev = process.env.NODE_ENV !== "production";
-export const CACHE_TTL_MS = isDev ? 0 : 30 * 60 * 1000;
+export const CACHE_TTL_MS = isDev ? 5 * 60 * 1000 : 15 * 60 * 1000;
 const blockChildrenCache = new Map();
 const articleCache = new Map();
 const pageMetadataCache = new Map();
@@ -771,6 +772,27 @@ export async function getNotionArticles(categorySlug = null, options = {}) {
   }
 }
 
+// Lightweight excerpt builder from structured Notion blocks (avoids notion-to-md API calls)
+function extractExcerptFromBlocks(blocks) {
+  if (!Array.isArray(blocks)) return "";
+  const parts = [];
+  for (const b of blocks) {
+    if (parts.join(" ").length >= 160) break;
+    const rt =
+      b.paragraph?.rich_text ||
+      b.callout?.rich_text ||
+      b.quote?.rich_text ||
+      b.heading_2?.rich_text ||
+      b.heading_3?.rich_text;
+    if (Array.isArray(rt) && rt.length > 0) {
+      const txt = rt.map((t) => t.plain_text || t.text?.content || "").join("").trim();
+      if (txt) parts.push(txt);
+    }
+  }
+  const combined = parts.join(" ").replace(/\s+/g, " ").trim();
+  return combined ? `${combined.slice(0, 160)}...` : "";
+}
+
 // Helper to recursively collect all blocks matching a predicate across block hierarchy
 export function collectAllBlocks(blocks, predicate) {
   const found = [];
@@ -796,13 +818,12 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
   const segments = cleanPath.split("/").filter(Boolean);
   if (segments.length === 0) return null;
 
-  const isDev = process.env.NODE_ENV !== "production";
-  if (options?.refresh || isDev) {
+  if (options?.refresh) {
     clearNotionCaches();
   }
 
-  // Check in-memory article cache (bypassed in development or when refresh=true)
-  if (!isDev && !options?.refresh && CACHE_TTL_MS > 0) {
+  // Check in-memory article cache (bypassed only when refresh=true)
+  if (!options?.refresh && CACHE_TTL_MS > 0) {
     const cachedArticle = articleCache.get(cleanPath);
     if (cachedArticle && Date.now() - cachedArticle.timestamp < CACHE_TTL_MS) {
       return cachedArticle.data;
@@ -935,14 +956,19 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
 
     // CASE 1: Single segment — return parent root page
     if (segments.length === 1) {
-      const markdown = await getPageMarkdown(rootPage.id, rootBlocks);
-      rootArticle.fields.content = markdown;
+      // ArticleDetail renders `blocks` directly whenever present, so skip redundant
+      // notion-to-md conversion (saves extra Notion API calls & halves JSON payload).
+      if (!Array.isArray(rootBlocks) || rootBlocks.length === 0) {
+        rootArticle.fields.content = await getPageMarkdown(rootPage.id, rootBlocks);
+      } else if (!rootArticle.fields.excerpt) {
+        rootArticle.fields.excerpt = extractExcerptFromBlocks(rootBlocks);
+      }
       rootArticle.fields.breadcrumbs = [
         { title: "Home", path: "/" },
         { title: catTitle, path: `/category/${catSlug}` },
         { title: rootArticle.fields.title, path: `/${catSlug}/${rootArticle.fields.slug}` },
       ];
-      if (!isDev && CACHE_TTL_MS > 0) {
+      if (CACHE_TTL_MS > 0) {
         articleCache.set(cleanPath, { timestamp: Date.now(), data: rootArticle });
       }
       return rootArticle;
@@ -1195,8 +1221,11 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
 
     const finalSubPageCoverUrl = nativeCoverUrl || fallbackInlineCoverUrl || null;
 
-    // 5. Generate markdown for the target leaf child page
-    const leafMarkdown = await getPageMarkdown(currentBlockId, currentBlocks);
+    // 5. Only generate markdown if no structured blocks were returned
+    const leafMarkdown =
+      !Array.isArray(currentBlocks) || currentBlocks.length === 0
+        ? await getPageMarkdown(currentBlockId, currentBlocks)
+        : "";
 
     // 6. Build synthesized article schema for child page.
     const childFontClass = childPageObj?.properties
@@ -1216,6 +1245,13 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
         : (rootArticle.fields.textColor || "#30a6a6");
 
     const parentSlugPath = segments.slice(0, -1).join("/");
+    const synthesizedExcerpt = leafMarkdown
+      ? leafMarkdown
+          .replace(/[#*`_>[\]()]/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 160) + "..."
+      : extractExcerptFromBlocks(currentBlocks);
     const childArticle = {
       sys: {
         id: currentBlockId,
@@ -1227,12 +1263,7 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
         parentSlug: parentSlugPath,
         parentTitle: breadcrumbs[breadcrumbs.length - 2]?.title || rootArticle.fields.title,
         breadcrumbs,
-        excerpt:
-          leafMarkdown
-            .replace(/[#*`_>[\]()]/g, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 160) + "...",
+        excerpt: synthesizedExcerpt,
         date: childDate,
         tags: childTags,
         coverImage: finalSubPageCoverUrl
@@ -1256,7 +1287,7 @@ export async function getNotionArticleBySlug(slugOrPath, options = {}) {
       },
     };
 
-    if (!isDev && CACHE_TTL_MS > 0) {
+    if (CACHE_TTL_MS > 0) {
       articleCache.set(cleanPath, { timestamp: Date.now(), data: childArticle });
     }
     return childArticle;

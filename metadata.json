@@ -1,6 +1,1 @@
-{
-  "name": "Hoku Sol",
-  "description": "Vocab, Grammar & Culture guides for Korean learners.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
+{"name":"my-korean-blog","description":"Vocab, Grammar \u0026 Culture guides for Korean learners.","requestFramePermissions":[],"majorCapabilities":["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]}

@@ -1,35 +1,26 @@
 import { useEffect, useState, useMemo } from "react";
 import { parseHeadings } from "../utils/slugify";
 import { extractPageContentMedia, formatBytes } from "../utils/mediaScanner";
-
-// Fallback byte estimation when CORS/external server blocks HEAD/Range requests
-const FALLBACK_ESTIMATES = {
-  image: 650 * 1024, // ~650 KB per high-res image
-  video: 5 * 1024 * 1024, // ~5 MB per video
-  audio: 2.5 * 1024 * 1024, // ~2.5 MB per audio track
-};
+import { useMediaSizes } from "../utils/mediaSizeCalculator";
 
 /**
  * MediaPayloadWidget:
- * Displays total file size and itemized breakdown of images, videos, and audios
+ * Displays total exact file size and itemized breakdown of images, videos, and audios
  * uploaded strictly within the current page's content body.
+ * Measured lazily after page load with throttled Range GETs (never HEAD) and cached
+ * permanently in localStorage by stable S3 path.
  */
-function MediaPayloadWidget({ media, loading, sizeData }) {
+function MediaPayloadWidget({ media, sizeState }) {
   const { items, images, videos, audios, totalCount } = media;
+  const { sizes, measuredCount, totalCount: uniqueTotal, isMeasuring, hasEstimates } = sizeState;
 
-  // Calculate totals per category
   const { totalBytes, imageBytes, videoBytes, audioBytes } = useMemo(() => {
     let imgB = 0;
     let vidB = 0;
     let audB = 0;
 
     for (const item of items) {
-      let b = sizeData[item.url];
-      // If server returned 0 or error, use fallback estimate
-      if (!b || b <= 0) {
-        b = FALLBACK_ESTIMATES[item.type] || 0;
-      }
-
+      const b = sizes?.[item.url] || 0;
       if (item.type === "image") imgB += b;
       else if (item.type === "video") vidB += b;
       else if (item.type === "audio") audB += b;
@@ -41,7 +32,7 @@ function MediaPayloadWidget({ media, loading, sizeData }) {
       videoBytes: vidB,
       audioBytes: audB,
     };
-  }, [items, sizeData]);
+  }, [items, sizes]);
 
   if (totalCount === 0) {
     return (
@@ -55,28 +46,44 @@ function MediaPayloadWidget({ media, loading, sizeData }) {
     );
   }
 
+  const totalLabel = isMeasuring && totalBytes === 0
+    ? "Measuring..."
+    : `${hasEstimates ? "~" : ""}${formatBytes(totalBytes)}`;
+
   return (
     <div className="mb-4 p-3.5 rounded-xl bg-gradient-to-br from-mint-50/70 via-pink-50/30 to-cream border border-mint-200/60 shadow-xs">
       {/* Total size row */}
-      <div className="flex items-center justify-between mb-2.5">
-        <div className="flex items-center gap-1.5">
+      <div className="flex items-center justify-between mb-2.5 gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-sm">💾</span>
-          <span className="text-xs font-bold uppercase tracking-wider text-ink-800">
+          <span className="text-xs font-bold uppercase tracking-wider text-ink-800 truncate">
             Media Payload
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          {loading ? (
-            <span className="text-xs font-mono text-ink-400 animate-pulse">
-              Calculating...
-            </span>
-          ) : (
-            <span className="font-mono font-bold text-xs sm:text-sm text-mint-700 bg-white/80 px-2 py-0.5 rounded-md shadow-xs border border-mint-200/50">
-              {formatBytes(totalBytes)}
-            </span>
-          )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            className={`font-mono font-bold text-xs sm:text-sm text-mint-700 bg-white/80 px-2 py-0.5 rounded-md shadow-xs border border-mint-200/50 ${
+              isMeasuring ? "animate-pulse" : ""
+            }`}
+            title={
+              isMeasuring
+                ? `Measuring exact file sizes (${measuredCount}/${uniqueTotal})`
+                : hasEstimates
+                  ? "Some external hosts blocked size checks; estimated values used for those files."
+                  : "Exact file size measured from HTTP Content-Range headers (cached)."
+            }
+          >
+            {totalLabel}
+          </span>
         </div>
       </div>
+
+      {isMeasuring && (
+        <div className="mb-2 text-[10px] font-mono text-ink-500 flex items-center justify-between">
+          <span>Checking exact sizes in background...</span>
+          <span>{measuredCount}/{uniqueTotal}</span>
+        </div>
+      )}
 
       {/* Itemized breakdown chips */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-ink-200/40 text-[11px]">
@@ -87,7 +94,7 @@ function MediaPayloadWidget({ media, loading, sizeData }) {
               <span>{images.length} {images.length === 1 ? "image" : "images"}</span>
             </span>
             <span className="font-mono font-medium text-ink-800 shrink-0 ml-1">
-              {formatBytes(imageBytes)}
+              {isMeasuring && imageBytes === 0 ? "…" : formatBytes(imageBytes)}
             </span>
           </div>
         )}
@@ -99,7 +106,7 @@ function MediaPayloadWidget({ media, loading, sizeData }) {
               <span>{videos.length} {videos.length === 1 ? "video" : "videos"}</span>
             </span>
             <span className="font-mono font-medium text-ink-800 shrink-0 ml-1">
-              {formatBytes(videoBytes)}
+              {isMeasuring && videoBytes === 0 ? "…" : formatBytes(videoBytes)}
             </span>
           </div>
         )}
@@ -111,11 +118,17 @@ function MediaPayloadWidget({ media, loading, sizeData }) {
               <span>{audios.length} {audios.length === 1 ? "audio" : "audios"}</span>
             </span>
             <span className="font-mono font-medium text-ink-800 shrink-0 ml-1">
-              {formatBytes(audioBytes)}
+              {isMeasuring && audioBytes === 0 ? "…" : formatBytes(audioBytes)}
             </span>
           </div>
         )}
       </div>
+
+      {hasEstimates && !isMeasuring && (
+        <p className="mt-2 text-[10px] text-ink-400 italic">
+          ~ Includes estimate for host(s) that blocked range headers.
+        </p>
+      )}
     </div>
   );
 }
@@ -123,7 +136,7 @@ function MediaPayloadWidget({ media, loading, sizeData }) {
 /**
  * TableOfContents Component
  * - Automatically populates from h2 and h3 headers in the article
- * - Calculates and displays total media upload payload (images, video, audio)
+ * - Calculates and displays exact media upload payload (images, video, audio)
  * - Highlights active headings during scroll and provides smooth navigation
  */
 export default function TableOfContents({ content, blocks, variant = "desktop" }) {
@@ -134,48 +147,8 @@ export default function TableOfContents({ content, blocks, variant = "desktop" }
   // Extract media items strictly from current page content (excluding cover & sub-pages)
   const media = useMemo(() => extractPageContentMedia(blocks, content), [blocks, content]);
 
-  // Size calculation state
-  const [sizeData, setSizeData] = useState({});
-  const [loadingSizes, setLoadingSizes] = useState(false);
-
-  // Probe media sizes via server API
-  useEffect(() => {
-    if (!media.urls || media.urls.length === 0) return;
-
-    let isMounted = true;
-    const controller = new AbortController();
-
-    Promise.resolve().then(async () => {
-      if (!isMounted) return;
-      setLoadingSizes(true);
-      try {
-        const res = await fetch("/api/media-sizes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ urls: media.urls }),
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error("Failed to probe media sizes");
-        const data = await res.json();
-        if (isMounted && data?.sizes) {
-          setSizeData(data.sizes);
-        }
-      } catch (err) {
-        if (err.name !== "AbortError") {
-          console.warn("Could not probe media sizes:", err.message);
-        }
-      } finally {
-        if (isMounted) {
-          setLoadingSizes(false);
-        }
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, [media.urls]);
+  // Deferred, throttled exact media sizing (Range GET + localStorage cache)
+  const sizeState = useMediaSizes(media.items);
 
   // Scroll spy to highlight active heading
   useEffect(() => {
@@ -273,14 +246,8 @@ export default function TableOfContents({ content, blocks, variant = "desktop" }
 
         {isOpenMobile && (
           <div className="mt-3 pt-3 border-t border-ink-300/30">
-            {/* Embedded Media Payload Widget */}
-            <MediaPayloadWidget
-              media={media}
-              loading={loadingSizes}
-              sizeData={sizeData}
-            />
+            <MediaPayloadWidget media={media} sizeState={sizeState} />
 
-            {/* Headings List if present */}
             {headings.length > 0 && (
               <nav className="space-y-1.5 max-h-64 overflow-y-auto pt-1">
                 {headings.map(({ id, text, level }) => {
@@ -331,12 +298,7 @@ export default function TableOfContents({ content, blocks, variant = "desktop" }
         )}
       </div>
 
-      {/* Embedded Media Payload Widget */}
-      <MediaPayloadWidget
-        media={media}
-        loading={loadingSizes}
-        sizeData={sizeData}
-      />
+      <MediaPayloadWidget media={media} sizeState={sizeState} />
 
       {/* Headings List */}
       {headings.length > 0 ? (
