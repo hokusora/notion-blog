@@ -302,12 +302,14 @@ const blockChildrenCache = new Map();
 const articleCache = new Map();
 const pageMetadataCache = new Map();
 const resolvedDataSourceCache = new Map();
+let foldersCache = null;
 
 export function clearNotionCaches() {
   blockChildrenCache.clear();
   articleCache.clear();
   pageMetadataCache.clear();
   resolvedDataSourceCache.clear();
+  foldersCache = null;
 }
 
 // Enrich child_page blocks with dedicated cover thumbnails, icons, and slugs
@@ -1338,5 +1340,148 @@ export async function getNotionCategories() {
   } catch (err) {
     console.error("Error fetching Notion categories:", err);
     return MOCK_CATEGORIES;
+  }
+}
+
+// Helper to extract clean title from any Notion page object
+function extractPageTitle(page) {
+  const props = page?.properties || {};
+  const titleProp =
+    props.Title ||
+    props.Name ||
+    props.title ||
+    Object.values(props).find((p) => p?.type === "title");
+  const raw = titleProp?.title?.map((t) => t.plain_text || "").join("").trim();
+  return raw || "Untitled";
+}
+
+// Discover all Notion pages & nested sub-pages as upload destination folders
+export async function getNotionUploadFolders(options = {}) {
+  const FOLDERS_TTL_MS = 5 * 60 * 1000;
+  if (!options?.refresh && foldersCache && Date.now() - foldersCache.timestamp < FOLDERS_TTL_MS) {
+    return foldersCache.data;
+  }
+
+  const notion = getNotionClient();
+  const databaseId = getDatabaseId();
+
+  if (!notion || !databaseId) {
+    return MOCK_ARTICLES.map((art) => ({
+      id: art.sys.id,
+      title: art.fields.title,
+      pathLabel: art.fields.title,
+      depth: 0,
+      categorySlug: art.fields.category?.fields?.slug || "general",
+      slugPath: art.fields.slug,
+    }));
+  }
+
+  try {
+    const pageMap = new Map();
+    const rootPageMeta = new Map();
+
+    // 1. Fetch root blog database pages to capture slugs & categories
+    try {
+      const dbRes = await queryNotionDatabase(notion, databaseId);
+      for (const page of dbRes?.results || []) {
+        if (page.archived || page.in_trash) continue;
+        const cleanId = parseNotionId(page.id);
+        if (!cleanId) continue;
+        const art = mapNotionPageToArticle(page);
+        rootPageMeta.set(cleanId, {
+          categorySlug: art.fields.category?.fields?.slug || "general",
+          slug: art.fields.slug,
+        });
+        pageMap.set(cleanId, {
+          id: cleanId,
+          title: art.fields.title,
+          parentId: null,
+          isRootArticle: true,
+        });
+      }
+    } catch (dbErr) {
+      console.warn("Could not query root database for upload folders:", dbErr.message);
+    }
+
+    // 2. Search all pages shared with the integration (captures nested child_page sub-pages in 1-3 calls)
+    if (typeof notion.search === "function") {
+      let cursor = undefined;
+      let pageBatchCount = 0;
+      const MAX_SEARCH_BATCHES = 3;
+
+      do {
+        const searchRes = await notion.search({
+          filter: { value: "page", property: "object" },
+          page_size: 100,
+          start_cursor: cursor,
+        });
+
+        for (const page of searchRes?.results || []) {
+          if (page.archived || page.in_trash) continue;
+          const cleanId = parseNotionId(page.id);
+          if (!cleanId) continue;
+
+          const title = extractPageTitle(page);
+          const parentPageId =
+            page.parent?.type === "page_id" ? parseNotionId(page.parent.page_id) : null;
+
+          const existing = pageMap.get(cleanId);
+          if (existing) {
+            if (!existing.parentId && parentPageId) {
+              existing.parentId = parentPageId;
+            }
+          } else {
+            pageMap.set(cleanId, {
+              id: cleanId,
+              title,
+              parentId: parentPageId,
+              isRootArticle: false,
+            });
+          }
+        }
+
+        cursor = searchRes?.has_more ? searchRes.next_cursor : undefined;
+        pageBatchCount += 1;
+      } while (cursor && pageBatchCount < MAX_SEARCH_BATCHES);
+    }
+
+    // 3. Reconstruct hierarchical folder paths (Root / Child / Grandchild)
+    const folders = [];
+    for (const node of pageMap.values()) {
+      const chain = [node];
+      const visited = new Set([node.id]);
+      let cur = node;
+
+      while (cur.parentId && pageMap.has(cur.parentId) && !visited.has(cur.parentId) && chain.length < 8) {
+        visited.add(cur.parentId);
+        cur = pageMap.get(cur.parentId);
+        chain.unshift(cur);
+      }
+
+      const rootNode = chain[0];
+      const rootMeta = rootPageMeta.get(rootNode.id);
+      const pathLabel = chain.map((n) => n.title).join(" / ");
+      const slugSegments = chain.map((n, idx) =>
+        idx === 0 && rootMeta?.slug ? rootMeta.slug : slugify(n.title)
+      );
+
+      folders.push({
+        id: node.id,
+        title: node.title,
+        pathLabel,
+        depth: chain.length - 1,
+        categorySlug: rootMeta?.categorySlug || "post",
+        slugPath: slugSegments.filter(Boolean).join("/"),
+      });
+    }
+
+    // Sort hierarchically (parent right before its children)
+    folders.sort((a, b) => a.pathLabel.localeCompare(b.pathLabel, undefined, { sensitivity: "base" }));
+
+    foldersCache = { timestamp: Date.now(), data: folders };
+    return folders;
+  } catch (err) {
+    console.error("Error discovering Notion upload folders:", err);
+    return [];
   }
 }

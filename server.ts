@@ -6,6 +6,8 @@ import postHandler from "./api/post.js";
 import categoriesHandler from "./api/categories.js";
 import verifyPasscodeHandler from "./api/verify-passcode.js";
 import mediaSizesHandler from "./api/media-sizes.js";
+import foldersHandler from "./api/folders.js";
+import uploadHandler from "./api/upload.js";
 
 async function startServer() {
   const app = express();
@@ -47,6 +49,15 @@ async function startServer() {
   // Media sizes calculation endpoint (supports GET & POST)
   app.all("/api/media-sizes", (req, res) => {
     mediaSizesHandler(req, res);
+  });
+
+  // Upload folder discovery & direct Notion upload fallback endpoints
+  app.get("/api/folders", (req, res) => {
+    foldersHandler(req, res);
+  });
+
+  app.post("/api/upload", (req, res) => {
+    uploadHandler(req, res);
   });
 
   // Vite middleware for development

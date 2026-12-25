@@ -2,6 +2,7 @@
 // Client-side service communicating with secure backend /api routes with graceful fallback
 
 import { MOCK_ARTICLES, MOCK_CATEGORIES, findMockArticleByPath } from "./mockData";
+import { hasRecentUpload } from "../utils/notionUpload";
 
 export const getArticles = async () => {
   try {
@@ -28,13 +29,14 @@ export const getArticles = async () => {
 
 export const getArticleBySlug = async (slug, { refresh = false } = {}) => {
   try {
+    const effectiveRefresh = refresh || hasRecentUpload();
     const cleanSlug = String(slug || "").trim().replace(/^\/+|\/+$/g, "");
-    const query = refresh
+    const query = effectiveRefresh
       ? `/api/post?slug=${encodeURIComponent(cleanSlug)}&refresh=true`
       : `/api/post?slug=${encodeURIComponent(cleanSlug)}`;
     const res = await fetch(
       query,
-      refresh
+      effectiveRefresh
         ? {
             cache: "no-store",
             headers: {

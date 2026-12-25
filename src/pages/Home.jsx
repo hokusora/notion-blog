@@ -3,11 +3,12 @@ import { getArticles } from "../services/notion";
 import Navbar from "../components/Navbar";
 import PostCard from "../components/PostCard";
 import Footer from "../components/Footer";
+import NotionUploader from "../components/NotionUploader";
 
 // ── Số bài mỗi trang ──
 const POSTS_PER_PAGE = 9;
 
-export default function Home() {
+export default function Home({ uploadToken = "" }) {
   const [articles, setArticles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
@@ -149,6 +150,9 @@ Haeundae-gu, Busan, South Korea
             </div>
           </div>
         </header>
+
+        {/* ── Direct Notion Uploader (Home page only) ── */}
+        <NotionUploader uploadToken={uploadToken} />
 
         {/* ── Post grid — chỉ render bài của trang hiện tại ── */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-10 gap-y-14">

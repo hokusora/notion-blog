@@ -46,7 +46,7 @@ export default function LockScreen({ onUnlock }) {
       if (response.ok) {
         const data = await response.json();
         if (data.success) {
-          onUnlock();
+          onUnlock(data.uploadToken || "");
           return;
         }
       }

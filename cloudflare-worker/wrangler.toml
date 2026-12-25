@@ -2,6 +2,11 @@ name = "hokusol-media-proxy"
 main = "media-proxy.js"
 compatibility_date = "2025-01-01"
 
+# Required Secrets for Direct Notion Upload (/upload/*):
+#   wrangler secret put NOTION_API_KEY
+#   wrangler secret put APP_PASSWORD
+# (Or configure in Cloudflare Dashboard -> Worker -> Settings -> Variables and Secrets)
+
 # Optional custom domain after adding hokusol.asia to Cloudflare:
 # routes = [
 #   { pattern = "media.hokusol.asia/*", custom_domain = true }

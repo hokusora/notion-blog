@@ -537,6 +537,60 @@ html.dark .media-payload-chip {
   color: var(--theme-dark-text) !important;
 }
 
+/* Home-Only Direct Notion Uploader Dual-Tone Dark Mode Match */
+html.dark .notion-uploader-card {
+  background-color: rgba(247, 209, 254, 0.45) !important;
+  border-color: rgba(159, 252, 203, 0.28) !important;
+}
+
+html.dark .notion-uploader-input {
+  background-color: #0b090d !important;
+  color: var(--theme-dark-text) !important;
+  border-color: rgba(159, 252, 203, 0.35) !important;
+}
+
+html.dark .notion-uploader-input option {
+  background-color: #0b090d !important;
+  color: var(--theme-dark-text) !important;
+}
+
+html.dark .notion-uploader-dropzone {
+  background-color: rgba(0, 0, 0, 0.38) !important;
+  border-color: rgba(159, 252, 203, 0.4) !important;
+}
+
+html.dark .notion-uploader-file-row,
+html.dark .notion-uploader-notice {
+  background-color: rgba(0, 0, 0, 0.45) !important;
+  border-color: rgba(159, 252, 203, 0.25) !important;
+}
+
+html.dark .notion-uploader-btn-ghost {
+  background-color: rgba(0, 0, 0, 0.5) !important;
+  color: var(--theme-dark-text) !important;
+  border-color: rgba(159, 252, 203, 0.45) !important;
+}
+
+html.dark .notion-uploader-btn-primary {
+  background-color: #000000 !important;
+  color: var(--theme-dark-text) !important;
+  border: 1px solid var(--theme-dark-text) !important;
+}
+
+html.dark button.notion-uploader-btn-primary:hover:not(:disabled) {
+  background-color: var(--theme-dark-text) !important;
+  color: #000000 !important;
+  opacity: 1 !important;
+}
+
+html.dark .notion-uploader-track {
+  background-color: rgba(0, 0, 0, 0.55) !important;
+}
+
+html.dark .notion-uploader-bar {
+  background-color: var(--theme-dark-text) !important;
+}
+
 /* ============================================================
    NOTION CODE BLOCK — DUAL-THEME ISOLATION & SYNTAX STYLING
    Preserves vibrant language syntax colors and Notion dimensions

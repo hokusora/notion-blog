@@ -29,6 +29,7 @@ function ArticleLayout() {
 function App() {
   // Pure in-memory access state — resets to false strictly on every page refresh
   const [isUnlocked, setIsUnlocked] = useState(false);
+  const [uploadToken, setUploadToken] = useState("");
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("theme");
@@ -43,7 +44,12 @@ function App() {
   if (!isUnlocked) {
     return (
       <div className="min-h-screen bg-blog-gradient text-ink-700 font-sans flex items-center justify-center relative overflow-hidden">
-        <LockScreen onUnlock={() => setIsUnlocked(true)} />
+        <LockScreen
+          onUnlock={(token) => {
+            setUploadToken(typeof token === "string" ? token : "");
+            setIsUnlocked(true);
+          }}
+        />
       </div>
     );
   }
@@ -53,7 +59,7 @@ function App() {
       <Router>
         <Routes>
           {/* Home page */}
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<Home uploadToken={uploadToken} />} />
 
           {/* Category page: /category/korean, /category/japanese, etc. */}
           <Route path="/category/:categorySlug" element={<CategoryPage />} />

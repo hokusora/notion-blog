@@ -29,6 +29,16 @@ function apiMiddlewarePlugin() {
             req.query = Object.fromEntries(url.searchParams);
             return categoriesHandler(req, res);
           }
+          if (url.pathname === "/api/folders") {
+            const { default: foldersHandler } = await import("./api/folders.js");
+            req.query = Object.fromEntries(url.searchParams);
+            return foldersHandler(req, res);
+          }
+          if (url.pathname === "/api/upload") {
+            const { default: uploadHandler } = await import("./api/upload.js");
+            req.query = Object.fromEntries(url.searchParams);
+            return uploadHandler(req, res);
+          }
           if (url.pathname === "/api/media-sizes" || url.pathname === "/api/verify-passcode") {
             const readJsonBody = () =>
               new Promise((resolve) => {
