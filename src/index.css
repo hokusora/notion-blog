@@ -591,6 +591,34 @@ html.dark .notion-uploader-bar {
   background-color: var(--theme-dark-text) !important;
 }
 
+html.dark .notion-uploader-tabs {
+  background-color: rgba(0, 0, 0, 0.45) !important;
+  border-color: rgba(159, 252, 203, 0.3) !important;
+}
+
+html.dark button.notion-uploader-tab-active,
+html.dark button.notion-uploader-tab-active:hover {
+  background-color: var(--theme-dark-text) !important;
+  color: #000000 !important;
+  opacity: 1 !important;
+}
+
+html.dark button.notion-uploader-btn-danger {
+  background-color: #000000 !important;
+  color: #ffbee5 !important;
+  border: 1px solid #ffbee5 !important;
+}
+
+html.dark button.notion-uploader-btn-danger:hover:not(:disabled) {
+  background-color: #ffbee5 !important;
+  color: #000000 !important;
+  opacity: 1 !important;
+}
+
+html.dark .notion-uploader-checkbox {
+  accent-color: var(--theme-dark-text);
+}
+
 /* ============================================================
    NOTION CODE BLOCK — DUAL-THEME ISOLATION & SYNTAX STYLING
    Preserves vibrant language syntax colors and Notion dimensions

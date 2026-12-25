@@ -8,6 +8,7 @@ import verifyPasscodeHandler from "./api/verify-passcode.js";
 import mediaSizesHandler from "./api/media-sizes.js";
 import foldersHandler from "./api/folders.js";
 import uploadHandler from "./api/upload.js";
+import pageMediaHandler from "./api/page-media.js";
 
 async function startServer() {
   const app = express();
@@ -58,6 +59,10 @@ async function startServer() {
 
   app.post("/api/upload", (req, res) => {
     uploadHandler(req, res);
+  });
+
+  app.all("/api/page-media", (req, res) => {
+    pageMediaHandler(req, res);
   });
 
   // Vite middleware for development

@@ -39,6 +39,11 @@ function apiMiddlewarePlugin() {
             req.query = Object.fromEntries(url.searchParams);
             return uploadHandler(req, res);
           }
+          if (url.pathname === "/api/page-media") {
+            const { default: pageMediaHandler } = await import("./api/page-media.js");
+            req.query = Object.fromEntries(url.searchParams);
+            return pageMediaHandler(req, res);
+          }
           if (url.pathname === "/api/media-sizes" || url.pathname === "/api/verify-passcode") {
             const readJsonBody = () =>
               new Promise((resolve) => {
