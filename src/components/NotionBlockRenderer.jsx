@@ -1064,18 +1064,27 @@ export default function NotionBlockRenderer({
             const videoData = block.video;
             const url = videoData?.file?.url || videoData?.external?.url || "";
             if (!url) return null;
+            const caption =
+              videoData?.caption?.map((c) => c.plain_text || c.text?.content || "").join("").trim() || "";
             return (
-              <div key={blockId} className="my-7 w-full overflow-hidden rounded-2xl shadow-md bg-black/5">
-                <video
-                  controls
-                  playsInline
-                  preload="none"
-                  className="w-full max-h-[500px] object-contain mx-auto"
-                  src={toProxiedMediaUrl(url)}
-                >
-                  Your browser does not support the video tag.
-                </video>
-              </div>
+              <figure key={blockId} className="my-7 w-full">
+                <div className="w-full overflow-hidden rounded-2xl shadow-md bg-black/5">
+                  <video
+                    controls
+                    playsInline
+                    preload="none"
+                    className="w-full max-h-[500px] object-contain mx-auto"
+                    src={toProxiedMediaUrl(url)}
+                  >
+                    Your browser does not support the video tag.
+                  </video>
+                </div>
+                {caption && (
+                  <figcaption className="mt-2 text-center text-xs text-ink-500 font-sans italic">
+                    {caption}
+                  </figcaption>
+                )}
+              </figure>
             );
           }
 
@@ -1127,9 +1136,11 @@ export default function NotionBlockRenderer({
           case "file": {
             const fileData = block.file;
             const url = fileData?.file?.url || fileData?.external?.url || "";
-            const name = fileData?.name || "Download file";
+            const caption =
+              fileData?.caption?.map((c) => c.plain_text || c.text?.content || "").join("").trim() || "";
+            const name = caption || fileData?.name || "Download file";
             if (!url) return null;
-            if (AUDIO_REGEX.test(url) || AUDIO_REGEX.test(name)) {
+            if (AUDIO_REGEX.test(url) || AUDIO_REGEX.test(fileData?.name || "")) {
               return (
                 <AudioPlayerBlock
                   key={blockId}

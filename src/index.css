@@ -560,7 +560,8 @@ html.dark .notion-uploader-dropzone {
 }
 
 html.dark .notion-uploader-file-row,
-html.dark .notion-uploader-notice {
+html.dark .notion-uploader-notice,
+html.dark .notion-uploader-preview {
   background-color: rgba(0, 0, 0, 0.45) !important;
   border-color: rgba(159, 252, 203, 0.25) !important;
 }

@@ -56,8 +56,27 @@ function getActionUrl(action, queryParams = {}) {
   return `/api/upload?${params.toString()}`;
 }
 
-export function classifyMediaFile(file) {
-  const name = String(file?.name || "").trim();
+export function normalizeCustomFilename(originalName, customInput) {
+  const orig = String(originalName || "").trim();
+  const raw = String(customInput || "").trim();
+  if (!raw) return orig;
+
+  const origDot = orig.lastIndexOf(".");
+  const origExt = origDot > 0 ? orig.slice(origDot) : "";
+  const sanitized = raw.replace(/[\\/:*?"<>|]+/g, "_").trim();
+  if (!sanitized) return orig;
+
+  // Preserve original extension if user typed a clean title without extension
+  if (origExt && !/\.[a-z0-9]{2,5}$/i.test(sanitized)) {
+    return `${sanitized}${origExt}`;
+  }
+  return sanitized;
+}
+
+export function classifyMediaFile(file, customName = "") {
+  const name = customName
+    ? normalizeCustomFilename(file?.name, customName)
+    : String(file?.name || "").trim();
   const dotIdx = name.lastIndexOf(".");
   const ext = dotIdx >= 0 ? name.slice(dotIdx + 1).toLowerCase() : "";
   const matched = EXT_INFO_MAP[ext];
@@ -67,12 +86,16 @@ export function classifyMediaFile(file) {
   }
 
   const baseTitle = dotIdx > 0 ? name.slice(0, dotIdx).trim() : name;
+  const wasRenamed = Boolean(
+    customName && String(customName).trim() && name !== String(file?.name || "").trim()
+  );
   return {
     blockType: matched.blockType,
     mimeType: file.type || matched.mimeType,
     tag: matched.tag,
-    // Populate clean track title caption for audio blocks so AudioPlayerBlock displays real filename
-    caption: matched.blockType === "audio" ? baseTitle : "",
+    uploadFilename: name,
+    // Populate clean track title caption for audio blocks, or preserve custom renamed title
+    caption: matched.blockType === "audio" || wasRenamed ? baseTitle : "",
   };
 }
 
@@ -179,10 +202,12 @@ async function uploadSingleFile(file, meta, uploadToken, onFileProgress) {
 
   onFileProgress(2, "Initializing");
 
+  const uploadFilename = meta.uploadFilename || file.name;
+
   // Step 1: Create Notion file_upload object
   const createBody = {
     mode: useMultiPart ? "multi_part" : "single_part",
-    filename: file.name,
+    filename: uploadFilename,
     content_type: meta.mimeType,
   };
   if (useMultiPart) {
@@ -200,21 +225,21 @@ async function uploadSingleFile(file, meta, uploadToken, onFileProgress) {
 
   if (!createRes.ok) {
     throw new Error(
-      await parseErrorMessage(createRes, `Init failed for ${file.name}`)
+      await parseErrorMessage(createRes, `Init failed for ${uploadFilename}`)
     );
   }
 
   const created = await createRes.json();
   const uploadId = created.id;
   if (!uploadId) {
-    throw new Error(`No upload ID returned for ${file.name}`);
+    throw new Error(`No upload ID returned for ${uploadFilename}`);
   }
 
   // Step 2: Send binary payload (single_part or multi_part chunks)
   if (!useMultiPart) {
     onFileProgress(30, "Uploading");
     const form = new FormData();
-    form.append("file", file, file.name);
+    form.append("file", file, uploadFilename);
 
     const sendRes = await fetchWithRetry(
       getActionUrl("send", { id: uploadId }),
@@ -228,7 +253,7 @@ async function uploadSingleFile(file, meta, uploadToken, onFileProgress) {
     );
     if (!sendRes.ok) {
       throw new Error(
-        await parseErrorMessage(sendRes, `Upload failed for ${file.name}`)
+        await parseErrorMessage(sendRes, `Upload failed for ${uploadFilename}`)
       );
     }
     onFileProgress(100, "Uploaded");
@@ -253,7 +278,7 @@ async function uploadSingleFile(file, meta, uploadToken, onFileProgress) {
       const blobSlice = file.slice(start, end, meta.mimeType);
 
       const form = new FormData();
-      form.append("file", blobSlice, file.name);
+      form.append("file", blobSlice, uploadFilename);
       form.append("part_number", String(partNumber));
 
       const sendRes = await fetchWithRetry(
@@ -271,7 +296,7 @@ async function uploadSingleFile(file, meta, uploadToken, onFileProgress) {
         throw new Error(
           await parseErrorMessage(
             sendRes,
-            `Chunk ${partNumber}/${totalParts} failed for ${file.name}`
+            `Chunk ${partNumber}/${totalParts} failed for ${uploadFilename}`
           )
         );
       }
@@ -301,7 +326,7 @@ async function uploadSingleFile(file, meta, uploadToken, onFileProgress) {
 
   if (!completeRes.ok) {
     throw new Error(
-      await parseErrorMessage(completeRes, `Finalize failed for ${file.name}`)
+      await parseErrorMessage(completeRes, `Finalize failed for ${uploadFilename}`)
     );
   }
 
@@ -329,10 +354,12 @@ export async function uploadFilesToNotion({
     throw new Error("Please select at least one file.");
   }
 
-  const prepared = files.map((file) => {
-    const meta = classifyMediaFile(file);
+  const prepared = files.map((entry) => {
+    const file = entry?.file instanceof File ? entry.file : entry;
+    const customName = entry?.customName || "";
+    const meta = classifyMediaFile(file, customName);
     if (!meta) {
-      throw new Error(`Unsupported file type: ${file.name}`);
+      throw new Error(`Unsupported file type: ${file?.name || "unknown"}`);
     }
     return { file, meta };
   });
@@ -342,6 +369,7 @@ export async function uploadFilesToNotion({
 
   for (let i = 0; i < totalFiles; i += 1) {
     const { file, meta } = prepared[i];
+    const displayName = meta.uploadFilename || file.name;
     const record = await uploadSingleFile(
       file,
       meta,
@@ -351,7 +379,7 @@ export async function uploadFilesToNotion({
         onProgress?.({
           fileIndex: i + 1,
           totalFiles,
-          fileName: file.name,
+          fileName: displayName,
           filePct,
           overallPct,
           stage,
@@ -533,6 +561,46 @@ export async function deleteNotionBlocks(blockIds, uploadToken) {
     markRecentUpload();
   }
   return result;
+}
+
+export async function renameNotionBlock({
+  blockId,
+  blockType,
+  newName,
+  sourceType = "",
+  url = "",
+  uploadToken,
+}) {
+  if (!uploadToken) {
+    throw new Error("Missing upload session token. Reload and unlock again.");
+  }
+  const cleanName = String(newName || "").trim();
+  if (!cleanName) {
+    throw new Error("File name cannot be empty.");
+  }
+
+  const res = await fetchWithRetry("/api/page-media", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Upload-Token": uploadToken,
+    },
+    body: JSON.stringify({
+      action: "rename",
+      blockId,
+      blockType,
+      newName: cleanName,
+      sourceType,
+      url,
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, "Failed to rename file"));
+  }
+
+  markRecentUpload();
+  return res.json();
 }
 
 async function attachBlocksViaApi(targetPageId, blocks, uploadToken) {

@@ -32,7 +32,7 @@ const TOKEN_PREFIX = "hokusol-upload:";
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days at Cloudflare edge
 const ALLOWED_BLOCK_TYPES = new Set(["image", "audio", "video"]);
 
-function isAllowedOrigin(request) {
+function isAllowedOrigin(request, reqUrl) {
   const origin = request.headers.get("Origin");
   const referer = request.headers.get("Referer");
 
@@ -42,6 +42,10 @@ function isAllowedOrigin(request) {
   if (referer) {
     try {
       const refOrigin = new URL(referer).origin;
+      // Allow self-referer when browser media document fetches Range chunks on direct tab view
+      if (reqUrl && refOrigin === reqUrl.origin) {
+        return true;
+      }
       return ALLOWED_ORIGIN_REGEX.test(refOrigin);
     } catch {
       return false;
@@ -406,14 +410,14 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    if (!isAllowedOrigin(request)) {
+    const reqUrl = new URL(request.url);
+
+    if (!isAllowedOrigin(request, reqUrl)) {
       return new Response("Forbidden origin", {
         status: 403,
         headers: corsHeaders,
       });
     }
-
-    const reqUrl = new URL(request.url);
 
     // Direct Notion File Upload endpoints (/upload/create, /upload/send, /upload/complete, /upload/attach)
     if (reqUrl.pathname.startsWith("/upload/")) {

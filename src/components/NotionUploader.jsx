@@ -8,9 +8,24 @@ import {
   formatBytes,
   isUsingWorkerUpload,
   moveNotionMedia,
+  normalizeCustomFilename,
+  renameNotionBlock,
   uploadFilesToNotion,
 } from "../utils/notionUpload";
 import { toProxiedMediaUrl } from "../utils/mediaProxy";
+
+function resolvePreviewKind(item) {
+  if (!item) return "file";
+  if (item.type === "image" || item.type === "audio" || item.type === "video" || item.type === "pdf") {
+    return item.type;
+  }
+  const probe = `${item.name || ""} ${item.url || ""}`;
+  if (/\.(mp4|mov|webm)(\?|#|$|\s)/i.test(probe)) return "video";
+  if (/\.(mp3|wav|m4a|aac|ogg)(\?|#|$|\s)/i.test(probe)) return "audio";
+  if (/\.(jpe?g|png|webp|gif)(\?|#|$|\s)/i.test(probe)) return "image";
+  if (/\.pdf(\?|#|$|\s)/i.test(probe)) return "pdf";
+  return "file";
+}
 
 export default function NotionUploader({ uploadToken }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -25,6 +40,8 @@ export default function NotionUploader({ uploadToken }) {
   // Upload tab state
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFiles, setSelectedFiles] = useState([]);
+  const [editingUploadKey, setEditingUploadKey] = useState("");
+  const [uploadRenameDraft, setUploadRenameDraft] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(null);
@@ -38,6 +55,10 @@ export default function NotionUploader({ uploadToken }) {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaError, setMediaError] = useState("");
   const [selectedBlockIds, setSelectedBlockIds] = useState([]);
+  const [previewBlockId, setPreviewBlockId] = useState("");
+  const [renamingBlockId, setRenamingBlockId] = useState("");
+  const [renameDraft, setRenameDraft] = useState("");
+  const [isRenaming, setIsRenaming] = useState(false);
   const [isManaging, setIsManaging] = useState(false);
   const [manageProgress, setManageProgress] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -73,6 +94,8 @@ export default function NotionUploader({ uploadToken }) {
     setMediaLoading(true);
     setMediaError("");
     setSelectedBlockIds([]);
+    setPreviewBlockId("");
+    setRenamingBlockId("");
     setConfirmDelete(false);
     try {
       const items = await fetchPageMedia(pageId, uploadToken);
@@ -159,6 +182,11 @@ export default function NotionUploader({ uploadToken }) {
     [folders, destFolderId]
   );
 
+  const previewItem = useMemo(
+    () => pageMedia.find((item) => item.blockId === previewBlockId) || null,
+    [pageMedia, previewBlockId]
+  );
+
   // ── Upload tab handlers ──
   const addIncomingFiles = (fileList) => {
     const incoming = Array.from(fileList || []);
@@ -174,6 +202,7 @@ export default function NotionUploader({ uploadToken }) {
           key: `${f.name}-${f.size}-${f.lastModified}`,
           file: f,
           meta,
+          customName: f.name,
         });
       } else {
         rejected.push(f.name);
@@ -211,17 +240,42 @@ export default function NotionUploader({ uploadToken }) {
   };
 
   const removeFile = (key) => {
+    if (editingUploadKey === key) {
+      setEditingUploadKey("");
+      setUploadRenameDraft("");
+    }
     setSelectedFiles((prev) => prev.filter((item) => item.key !== key));
+  };
+
+  const startUploadFileRename = (item) => {
+    setEditingUploadKey(item.key);
+    setUploadRenameDraft(item.customName || item.file.name);
+  };
+
+  const saveUploadFileRename = (key) => {
+    setSelectedFiles((prev) =>
+      prev.map((item) => {
+        if (item.key !== key) return item;
+        const normalized = normalizeCustomFilename(
+          item.file.name,
+          uploadRenameDraft
+        );
+        return { ...item, customName: normalized };
+      })
+    );
+    setEditingUploadKey("");
+    setUploadRenameDraft("");
   };
 
   const handleUpload = async () => {
     if (isUploading || selectedFiles.length === 0 || !selectedFolderId) return;
+    setEditingUploadKey("");
     setIsUploading(true);
     setNotice(null);
     setProgress({
       fileIndex: 1,
       totalFiles: selectedFiles.length,
-      fileName: selectedFiles[0].file.name,
+      fileName: selectedFiles[0].customName || selectedFiles[0].file.name,
       filePct: 0,
       overallPct: 0,
       stage: "Starting",
@@ -232,7 +286,10 @@ export default function NotionUploader({ uploadToken }) {
       const destLabel = selectedFolder?.pathLabel || "selected page";
 
       await uploadFilesToNotion({
-        files: selectedFiles.map((item) => item.file),
+        files: selectedFiles.map((item) => ({
+          file: item.file,
+          customName: item.customName,
+        })),
         targetPageId: selectedFolderId,
         uploadToken,
         onProgress: (p) => setProgress(p),
@@ -279,9 +336,60 @@ export default function NotionUploader({ uploadToken }) {
     setSelectedBlockIds([]);
   };
 
+  const startManageRename = (item) => {
+    setConfirmDelete(false);
+    setRenamingBlockId(item.blockId);
+    setRenameDraft(item.caption || item.name || "");
+  };
+
+  const cancelManageRename = () => {
+    setRenamingBlockId("");
+    setRenameDraft("");
+  };
+
+  const handleSaveManageRename = async (item) => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed || isRenaming || isManaging) return;
+
+    setIsRenaming(true);
+    setManageNotice(null);
+    try {
+      await renameNotionBlock({
+        blockId: item.blockId,
+        blockType: item.type,
+        newName: trimmed,
+        sourceType: item.sourceType,
+        url: item.url,
+        uploadToken,
+      });
+
+      setPageMedia((prev) =>
+        prev.map((entry) =>
+          entry.blockId === item.blockId
+            ? { ...entry, name: trimmed, caption: trimmed }
+            : entry
+        )
+      );
+      setRenamingBlockId("");
+      setRenameDraft("");
+      setManageNotice({
+        type: "ok",
+        text: `Renamed to "${trimmed}". Reload to view.`,
+      });
+    } catch (err) {
+      setManageNotice({
+        type: "err",
+        text: err?.message || "Rename failed.",
+      });
+    } finally {
+      setIsRenaming(false);
+    }
+  };
+
   const handleMoveSelected = async () => {
     if (
       isManaging ||
+      isRenaming ||
       selectedBlockIds.length === 0 ||
       !sourceFolderId ||
       !destFolderId ||
@@ -297,6 +405,7 @@ export default function NotionUploader({ uploadToken }) {
 
     setIsManaging(true);
     setConfirmDelete(false);
+    setRenamingBlockId("");
     setManageNotice(null);
     setManageProgress({
       fileIndex: 1,
@@ -321,6 +430,7 @@ export default function NotionUploader({ uploadToken }) {
       if (movedSet.size > 0) {
         setPageMedia((prev) => prev.filter((item) => !movedSet.has(item.blockId)));
         setSelectedBlockIds((prev) => prev.filter((id) => !movedSet.has(id)));
+        if (movedSet.has(previewBlockId)) setPreviewBlockId("");
       }
 
       if (result.failed.length === 0) {
@@ -351,10 +461,11 @@ export default function NotionUploader({ uploadToken }) {
   };
 
   const handleConfirmDelete = async () => {
-    if (isManaging || selectedBlockIds.length === 0) return;
+    if (isManaging || isRenaming || selectedBlockIds.length === 0) return;
 
     setIsManaging(true);
     setConfirmDelete(false);
+    setRenamingBlockId("");
     setManageNotice(null);
     setManageProgress({
       fileIndex: 1,
@@ -377,6 +488,7 @@ export default function NotionUploader({ uploadToken }) {
         setSelectedBlockIds((prev) =>
           prev.filter((id) => !deletedSet.has(id))
         );
+        if (deletedSet.has(previewBlockId)) setPreviewBlockId("");
       }
 
       if (!result.failed || result.failed.length === 0) {
@@ -411,7 +523,8 @@ export default function NotionUploader({ uploadToken }) {
     0
   );
   const workerActive = isUsingWorkerUpload();
-  const isBusy = isUploading || isManaging;
+  const isBusy = isUploading || isManaging || isRenaming;
+  const previewKind = resolvePreviewKind(previewItem);
 
   return (
     <section
@@ -431,7 +544,7 @@ export default function NotionUploader({ uploadToken }) {
             Direct Media Uploader
           </h2>
           <span className="text-xs text-ink-500 hidden sm:inline">
-            · Upload / Move / Delete → Notion S3
+            · Upload / Rename / Move / Delete → Notion S3
           </span>
         </div>
 
@@ -462,6 +575,8 @@ export default function NotionUploader({ uploadToken }) {
                 onClick={() => {
                   setActiveTab("upload");
                   setConfirmDelete(false);
+                  setPreviewBlockId("");
+                  setRenamingBlockId("");
                 }}
                 className={`notion-uploader-tab px-3.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                   activeTab === "upload"
@@ -479,6 +594,7 @@ export default function NotionUploader({ uploadToken }) {
                 onClick={() => {
                   setActiveTab("manage");
                   setConfirmDelete(false);
+                  setEditingUploadKey("");
                 }}
                 className={`notion-uploader-tab px-3.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                   activeTab === "manage"
@@ -486,7 +602,7 @@ export default function NotionUploader({ uploadToken }) {
                     : "text-ink-600 hover:text-ink-900"
                 }`}
               >
-                Manage (Move / Delete)
+                Manage (Rename / Move / Delete)
               </button>
             </div>
 
@@ -597,39 +713,96 @@ export default function NotionUploader({ uploadToken }) {
                 </p>
               </div>
 
-              {/* Selected File List */}
+              {/* Selected File List (with pre-upload inline Rename) */}
               {selectedFiles.length > 0 && (
                 <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                  {selectedFiles.map((item) => (
-                    <li
-                      key={item.key}
-                      className="notion-uploader-file-row flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-ink-300/25 bg-white/45 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-mint-100/80 text-mint-700 shrink-0">
-                          {item.meta.tag}
-                        </span>
-                        <span className="truncate font-medium text-ink-800">
-                          {item.file.name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="text-ink-500">
-                          {formatBytes(item.file.size)}
-                        </span>
-                        {!isUploading && (
-                          <button
-                            type="button"
-                            onClick={() => removeFile(item.key)}
-                            aria-label={`Remove ${item.file.name}`}
-                            className="text-ink-500 hover:text-ink-900 font-bold px-1 cursor-pointer"
-                          >
-                            ×
-                          </button>
+                  {selectedFiles.map((item) => {
+                    const isEditingName = editingUploadKey === item.key;
+                    const displayName = item.customName || item.file.name;
+                    return (
+                      <li
+                        key={item.key}
+                        className="notion-uploader-file-row flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg border border-ink-300/25 bg-white/45 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-mint-100/80 text-mint-700 shrink-0">
+                            {item.meta.tag}
+                          </span>
+                          {isEditingName ? (
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <input
+                                type="text"
+                                value={uploadRenameDraft}
+                                onChange={(e) => setUploadRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    saveUploadFileRename(item.key);
+                                  }
+                                  if (e.key === "Escape") {
+                                    setEditingUploadKey("");
+                                    setUploadRenameDraft("");
+                                  }
+                                }}
+                                autoFocus
+                                className="notion-uploader-input flex-1 min-w-0 px-2 py-1 rounded-md border border-ink-300/40 bg-white/85 text-xs text-ink-900 outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => saveUploadFileRename(item.key)}
+                                className="text-xs font-semibold text-mint-700 hover:underline shrink-0 cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUploadKey("");
+                                  setUploadRenameDraft("");
+                                }}
+                                className="text-xs text-ink-500 hover:underline shrink-0 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <span
+                              className="truncate font-medium text-ink-800"
+                              title={displayName}
+                            >
+                              {displayName}
+                            </span>
+                          )}
+                        </div>
+                        {!isEditingName && (
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="text-ink-500">
+                              {formatBytes(item.file.size)}
+                            </span>
+                            {!isUploading && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => startUploadFileRename(item)}
+                                  className="text-xs font-medium text-mint-600 hover:underline cursor-pointer"
+                                >
+                                  Rename
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeFile(item.key)}
+                                  aria-label={`Remove ${displayName}`}
+                                  className="text-ink-500 hover:text-ink-900 font-bold px-1 cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              </>
+                            )}
+                          </div>
                         )}
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
 
@@ -668,7 +841,10 @@ export default function NotionUploader({ uploadToken }) {
                   {selectedFiles.length > 0 && !isUploading && (
                     <button
                       type="button"
-                      onClick={() => setSelectedFiles([])}
+                      onClick={() => {
+                        setSelectedFiles([]);
+                        setEditingUploadKey("");
+                      }}
                       className="notion-uploader-btn-ghost px-3 py-1.5 rounded-xl text-xs font-medium border border-ink-300/40 text-ink-600 hover:opacity-80 cursor-pointer"
                     >
                       Clear
@@ -709,7 +885,7 @@ export default function NotionUploader({ uploadToken }) {
             </div>
           )}
 
-          {/* ═══════════════════ TAB 2: MANAGE (MOVE / DELETE) ═══════════════════ */}
+          {/* ═══════════════════ TAB 2: MANAGE (RENAME / MOVE / DELETE) ═══════════════════ */}
           {activeTab === "manage" && (
             <div className="space-y-4">
               {/* Source Folder Selector */}
@@ -724,7 +900,7 @@ export default function NotionUploader({ uploadToken }) {
                   <button
                     type="button"
                     onClick={() => loadPageMedia(sourceFolderId)}
-                    disabled={mediaLoading || isManaging || !sourceFolderId}
+                    disabled={mediaLoading || isManaging || isRenaming || !sourceFolderId}
                     className="text-xs font-medium text-mint-600 hover:underline disabled:opacity-40 cursor-pointer"
                   >
                     {mediaLoading ? "Loading..." : "Refresh files"}
@@ -737,7 +913,7 @@ export default function NotionUploader({ uploadToken }) {
                     value={manageQuery}
                     onChange={(e) => setManageQuery(e.target.value)}
                     placeholder="Filter source folders..."
-                    disabled={isManaging}
+                    disabled={isManaging || isRenaming}
                     className="notion-uploader-input w-full px-3.5 py-2 rounded-xl border border-ink-300/35 bg-white/70 text-sm text-ink-900 placeholder:text-ink-400 outline-none"
                   />
                 )}
@@ -749,6 +925,7 @@ export default function NotionUploader({ uploadToken }) {
                   disabled={
                     foldersLoading ||
                     isManaging ||
+                    isRenaming ||
                     filteredSourceFolders.length === 0
                   }
                   className="notion-uploader-input w-full px-3.5 py-2.5 rounded-xl border border-ink-300/35 bg-white/75 text-sm text-ink-900 outline-none cursor-pointer"
@@ -777,7 +954,7 @@ export default function NotionUploader({ uploadToken }) {
                       ? "Loading media files..."
                       : `${pageMedia.length} media file${pageMedia.length === 1 ? "" : "s"} in page${selectedBlockIds.length > 0 ? ` · ${selectedBlockIds.length} selected` : ""}`}
                   </span>
-                  {pageMedia.length > 0 && !isManaging && (
+                  {pageMedia.length > 0 && !isManaging && !isRenaming && (
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
@@ -811,47 +988,185 @@ export default function NotionUploader({ uploadToken }) {
                   <ul className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
                     {pageMedia.map((item) => {
                       const checked = selectedBlockSet.has(item.blockId);
+                      const isPreviewing = previewBlockId === item.blockId;
+                      const isEditingThis = renamingBlockId === item.blockId;
+
                       return (
                         <li
                           key={item.blockId}
-                          className="notion-uploader-file-row flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-ink-300/25 bg-white/45 text-xs"
+                          className="notion-uploader-file-row flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg border border-ink-300/25 bg-white/45 text-xs"
                         >
-                          <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={isManaging}
-                              onChange={() => toggleBlockSelection(item.blockId)}
-                              className="notion-uploader-checkbox w-3.5 h-3.5 rounded accent-[#4e056e] shrink-0 cursor-pointer"
-                            />
-                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-mint-100/80 text-mint-700 shrink-0">
-                              {item.tag}
-                            </span>
-                            <span
-                              className="truncate font-medium text-ink-800"
-                              title={item.name}
-                            >
-                              {item.name}
-                            </span>
-                            {item.hasChildren && (
-                              <span className="text-[10px] text-ink-500 shrink-0">
-                                (nested)
+                          {isEditingThis ? (
+                            <div className="flex items-center gap-2 flex-1 min-w-0">
+                              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-mint-100/80 text-mint-700 shrink-0">
+                                {item.tag}
                               </span>
-                            )}
-                          </label>
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                disabled={isRenaming}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleSaveManageRename(item);
+                                  }
+                                  if (e.key === "Escape") {
+                                    cancelManageRename();
+                                  }
+                                }}
+                                autoFocus
+                                className="notion-uploader-input flex-1 min-w-0 px-2 py-1 rounded-md border border-ink-300/40 bg-white/85 text-xs text-ink-900 outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={isRenaming || !renameDraft.trim()}
+                                onClick={() => handleSaveManageRename(item)}
+                                className="text-xs font-semibold text-mint-700 hover:underline disabled:opacity-40 shrink-0 cursor-pointer"
+                              >
+                                {isRenaming ? "Saving..." : "Save"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRenaming}
+                                onClick={cancelManageRename}
+                                className="text-xs text-ink-500 hover:underline disabled:opacity-40 shrink-0 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={isManaging || isRenaming}
+                                  onChange={() =>
+                                    toggleBlockSelection(item.blockId)
+                                  }
+                                  className="notion-uploader-checkbox w-3.5 h-3.5 rounded accent-[#4e056e] shrink-0 cursor-pointer"
+                                />
+                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-mint-100/80 text-mint-700 shrink-0">
+                                  {item.tag}
+                                </span>
+                                <span
+                                  className="truncate font-medium text-ink-800"
+                                  title={item.name}
+                                >
+                                  {item.name}
+                                </span>
+                                {item.hasChildren && (
+                                  <span className="text-[10px] text-ink-500 shrink-0">
+                                    (nested)
+                                  </span>
+                                )}
+                              </label>
 
-                          <a
-                            href={toProxiedMediaUrl(item.url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs font-semibold text-mint-600 hover:underline shrink-0"
-                          >
-                            View
-                          </a>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isManaging || isRenaming}
+                                  onClick={() => startManageRename(item)}
+                                  className="text-xs font-medium text-ink-600 hover:underline disabled:opacity-40 cursor-pointer"
+                                >
+                                  Rename
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewBlockId(
+                                      isPreviewing ? "" : item.blockId
+                                    )
+                                  }
+                                  className="text-xs font-semibold text-mint-600 hover:underline cursor-pointer"
+                                >
+                                  {isPreviewing ? "Hide" : "View"}
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </li>
                       );
                     })}
                   </ul>
+                )}
+
+                {/* Inline Media Preview Panel (runs on blog origin -> full Range support for Video & Audio) */}
+                {previewItem && (
+                  <div className="notion-uploader-preview rounded-xl border border-ink-300/35 bg-white/55 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-mint-100/80 text-mint-700 shrink-0">
+                          {previewItem.tag}
+                        </span>
+                        <span className="truncate font-semibold text-ink-800">
+                          {previewItem.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewBlockId("")}
+                        className="text-xs font-semibold text-mint-700 hover:underline shrink-0 cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+
+                    {previewKind === "image" && (
+                      <img
+                        src={toProxiedMediaUrl(previewItem.url)}
+                        alt={previewItem.name}
+                        className="max-h-72 max-w-full mx-auto rounded-lg object-contain"
+                      />
+                    )}
+
+                    {previewKind === "video" && (
+                      <video
+                        key={previewItem.blockId}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        src={toProxiedMediaUrl(previewItem.url)}
+                        className="w-full max-h-72 rounded-lg bg-black object-contain"
+                      >
+                        Your browser does not support video playback.
+                      </video>
+                    )}
+
+                    {previewKind === "audio" && (
+                      <audio
+                        key={previewItem.blockId}
+                        controls
+                        preload="metadata"
+                        src={toProxiedMediaUrl(previewItem.url)}
+                        className="w-full h-10"
+                      >
+                        Your browser does not support audio playback.
+                      </audio>
+                    )}
+
+                    {previewKind === "pdf" && (
+                      <iframe
+                        src={previewItem.url}
+                        title={previewItem.name}
+                        className="w-full h-72 rounded-lg border-0 bg-white"
+                      />
+                    )}
+
+                    {previewKind === "file" && (
+                      <div className="text-xs text-ink-600">
+                        <a
+                          href={toProxiedMediaUrl(previewItem.url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-mint-700 font-semibold hover:underline"
+                        >
+                          Open / Download file ↗
+                        </a>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -868,7 +1183,9 @@ export default function NotionUploader({ uploadToken }) {
                     id="notion-dest-select"
                     value={destFolderId}
                     onChange={(e) => setDestFolderId(e.target.value)}
-                    disabled={isManaging || destinationFolders.length === 0}
+                    disabled={
+                      isManaging || isRenaming || destinationFolders.length === 0
+                    }
                     className="notion-uploader-input w-full px-3.5 py-2.5 rounded-xl border border-ink-300/35 bg-white/75 text-sm text-ink-900 outline-none cursor-pointer"
                   >
                     {destinationFolders.length === 0 ? (
@@ -937,7 +1254,11 @@ export default function NotionUploader({ uploadToken }) {
                         <button
                           type="button"
                           onClick={() => setConfirmDelete(true)}
-                          disabled={isManaging || selectedBlockIds.length === 0}
+                          disabled={
+                            isManaging ||
+                            isRenaming ||
+                            selectedBlockIds.length === 0
+                          }
                           className="notion-uploader-btn-ghost px-3.5 py-1.5 rounded-xl text-xs font-semibold border border-ink-300/40 text-ink-700 hover:opacity-80 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                         >
                           Delete
@@ -950,6 +1271,7 @@ export default function NotionUploader({ uploadToken }) {
                           onClick={handleMoveSelected}
                           disabled={
                             isManaging ||
+                            isRenaming ||
                             selectedBlockIds.length === 0 ||
                             !destFolderId ||
                             destFolderId === sourceFolderId

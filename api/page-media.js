@@ -120,7 +120,7 @@ function normalizeMediaBlock(block) {
 
   const explicitName = typeof data.name === "string" ? data.name.trim() : "";
   const urlName = extractFilenameFromUrl(url);
-  const name = explicitName || caption || urlName || "Untitled";
+  const name = caption || explicitName || urlName || "Untitled";
 
   return {
     blockId: block.id,
@@ -384,6 +384,81 @@ export default async function handler(req, res) {
         ok: true,
         attachedCount: sanitized.length,
       });
+    }
+
+    // ── POST action="rename": Update display caption/name on existing Notion media block ──
+    if (action === "rename") {
+      const blockId = parseNotionId(body?.blockId || "");
+      const blockType = String(body?.blockType || "").trim();
+      const newName = String(body?.newName || "").trim().slice(0, 200);
+      const sourceType = String(body?.sourceType || "").trim();
+      const rawUrl = String(body?.url || "").trim();
+
+      if (!blockId || !UUID_REGEX.test(blockId)) {
+        return sendJson(res, 400, { error: "Valid blockId UUID is required" });
+      }
+      if (!MEDIA_BLOCK_TYPES.has(blockType)) {
+        return sendJson(res, 400, { error: "Unsupported media blockType" });
+      }
+      if (!newName) {
+        return sendJson(res, 400, { error: "New name cannot be empty" });
+      }
+
+      const captionArr = [{ type: "text", text: { content: newName } }];
+      const blockPayload = { caption: captionArr };
+
+      if (sourceType === "external" && rawUrl) {
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            blockPayload.external = { url: rawUrl };
+          }
+        } catch {
+          // ignore malformed external URL
+        }
+      }
+
+      if (blockType === "file") {
+        blockPayload.name = newName;
+      }
+
+      let upstream = await notionFetchWithRetry(
+        `${NOTION_API_BASE}/blocks/${blockId}`,
+        {
+          method: "PATCH",
+          headers: {
+            ...notionHeaders,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ [blockType]: blockPayload }),
+        }
+      );
+
+      // Fallback for file blocks if Notion rejects `name` without a new file_upload source
+      if (!upstream.ok && upstream.status === 400 && blockType === "file" && blockPayload.name) {
+        delete blockPayload.name;
+        upstream = await notionFetchWithRetry(
+          `${NOTION_API_BASE}/blocks/${blockId}`,
+          {
+            method: "PATCH",
+            headers: {
+              ...notionHeaders,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ [blockType]: blockPayload }),
+          }
+        );
+      }
+
+      if (!upstream.ok) {
+        const errData = await upstream.json().catch(() => ({}));
+        return sendJson(res, upstream.status, {
+          error: errData?.message || `Rename failed (HTTP ${upstream.status})`,
+        });
+      }
+
+      clearNotionCaches();
+      return sendJson(res, 200, { ok: true, blockId, newName });
     }
 
     // ── POST action="refresh-cache": Clear in-memory server cache after Worker attach ──
